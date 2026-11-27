@@ -1,252 +1,769 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cube detector</title>
-<style>
-:root{--bg:#eef0f2;--card:#fff;--ink:#14181c;--mute:#5d6670;--line:#d3d9df;--accent:#0a7d5a;color-scheme:light}
-@media (prefers-color-scheme:dark){:root{--bg:#101315;--card:#181c20;--ink:#e6eaee;--mute:#98a2ad;--line:#2a3138;--accent:#19e3a0;color-scheme:dark}}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:760px;margin:0 auto;padding:20px 16px 40px}
-h1{font-size:22px;margin:0 0 4px}
-p.sub{margin:0 0 16px;color:var(--mute)}
-.stage{background:#000;border-radius:10px;overflow:hidden;border:1px solid var(--line)}
-canvas#view{display:block;width:100%;height:auto;min-height:200px}
-.bar{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
-button,label.btn{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
-button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
-@media (prefers-color-scheme:dark){button.primary{color:#04140d}}
-button:focus-visible,label.btn:focus-within,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#stats{font-variant-numeric:tabular-nums;color:var(--mute);margin:0 0 12px}
-#stats b{color:var(--ink)}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
-.grid label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute)}
-.grid label span b{color:var(--ink);font-variant-numeric:tabular-nums}
-input[type=range],select{width:100%}
-.note{font-size:13px;color:var(--mute);margin-top:14px}
-</style>
+  <meta charset="utf-8">
+  <title>Cube detector</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      margin: 16px;
+      background: #111;
+      color: #eee;
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+    }
+
+    .note {
+      color: #aaa;
+      max-width: 980px;
+      line-height: 1.35;
+      margin-bottom: 12px;
+    }
+
+    .controls,
+    .settings {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin: 10px 0;
+    }
+
+    button,
+    label.file {
+      background: #222;
+      color: #fff;
+      border: 1px solid #555;
+      border-radius: 8px;
+      padding: 8px 12px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    button:hover,
+    label.file:hover {
+      border-color: #999;
+    }
+
+    label {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: #ddd;
+    }
+
+    input[type="range"] {
+      width: 160px;
+    }
+
+    select {
+      padding: 4px;
+    }
+
+    input[type="file"] {
+      display: none;
+    }
+
+    #output {
+      border: 1px solid #444;
+      width: 720px;
+      max-width: 96vw;
+      image-rendering: pixelated;
+      background: #000;
+    }
+
+    #status {
+      margin-top: 10px;
+      color: #9f9;
+      white-space: pre-wrap;
+      min-height: 1.4em;
+    }
+  </style>
+
+  <script>
+    var Module = {
+      onRuntimeInitialized: function () {
+        window.cvReady = true;
+        const el = document.getElementById("status");
+        if (el) {
+          el.textContent = "OpenCV.js ready. Start camera, run demo, or load an image.";
+        }
+      }
+    };
+  </script>
+
+  <!--
+    This uses OpenCV.js from CDN.
+    For offline use, download opencv.js next to this file and change the src to "opencv.js".
+  -->
+  <script
+    async
+    src="https://docs.opencv.org/4.x/opencv.js"
+    onerror="
+      document.getElementById('status').textContent =
+        'Failed to load OpenCV.js from CDN. If you are offline, download opencv.js and change the script src to local opencv.js.';
+    "
+  ></script>
 </head>
+
 <body>
-<main>
-<h1>Cube detector</h1>
-<p class="sub">Edge-based and model-free. Requires at least two adjacent face candidates to reduce false positives from flat rectangles. Runs in this page.</p>
+  <h1>Cube detector</h1>
 
-<div class="stage"><canvas id="view" width="720" height="540"></canvas></div>
+  <div class="note">
+    Edge-based and model-free, so it is light enough for a Raspberry Pi. Runs entirely in this page.<br><br>
 
-<div class="bar">
-  <button class="primary" id="cam">Start camera</button>
-  <button id="demo">Demo cube</button>
-  <label class="btn">Load image<input id="file" type="file" accept="image/*" hidden></label>
-  <button id="stop" hidden>Stop</button>
-</div>
-<p id="stats">Choose a source to begin.</p>
+    If detections are missing, lower the edge threshold. If the background lights up, raise it.<br>
+    When the camera will not start from a local file, serve the folder with
+    <code>python3 -m http.server</code> and open <code>localhost:8000</code>.<br>
+    The same settings map to the flags of <code>cube_detector.py</code> on the Pi.
+  </div>
 
-<div class="grid">
-  <label><span>Edge threshold <b id="thrV">30</b></span><input id="thr" type="range" min="8" max="120" value="30"></label>
-  <label><span>Minimum size, % of frame <b id="minaV">0.8</b></span><input id="mina" type="range" min="0.2" max="10" step="0.1" value="0.8"></label>
-  <label><span>Minimum confidence <b id="confV">55</b>%</span><input id="conf" type="range" min="20" max="95" value="55"></label>
-  <label><span>Processing width</span>
-    <select id="res"><option>120</option><option selected>160</option><option>240</option><option>320</option></select></label>
-  <label><span>View</span>
-    <select id="mode"><option value="cam">Camera</option><option value="edge">Edge map (debugging)</option></select></label>
-</div>
+  <div class="controls">
+    <button id="startCamera">Start camera</button>
+    <button id="demo">Demo</button>
+    <label class="file">
+      Load image
+      <input type="file" id="imageFile" accept="image/*">
+    </label>
+    <button id="stop">Stop</button>
+  </div>
 
-<p class="note">For real cardboard cubes, try processing width 240 or 320 and adjust edge threshold. A cube must show at least two adjacent face candidates; flat screens/rectangles should be rejected. When the camera won't start from a local file, serve the folder with <code>python3 -m http.server</code> and open <code>localhost:8000</code>. The same settings map to the flags of <code>cube_detector.py</code> on the Pi.</p>
-</main>
+  <div class="settings">
+    <label>
+      Edge threshold
+      <input id="edgeThreshold" type="range" min="5" max="150" value="30">
+      <span id="edgeThresholdVal">30</span>
+    </label>
 
-<script>
-const $=id=>document.getElementById(id);
-const view=$('view'), vctx=view.getContext('2d');
-const work=document.createElement('canvas'), wctx=work.getContext('2d',{willReadFrequently:true});
-const edgeC=document.createElement('canvas'), ectx=edgeC.getContext('2d');
-let src=null, stream=null, tracks=[], fps=0, last=performance.now();
+    <label>
+      Minimum size, % of frame
+      <input id="minSize" type="range" min="0.1" max="15.0" step="0.1" value="0.8">
+      <span id="minSizeVal">0.8</span>
+    </label>
 
-/* ---------- geometry helpers ---------- */
-const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
-function hull(P){
-  P=P.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
-  const lo=[],up=[];
-  for(const p of P){while(lo.length>=2&&cross(lo[lo.length-2],lo[lo.length-1],p)<=0)lo.pop();lo.push(p);}
-  for(let k=P.length-1;k>=0;k--){const p=P[k];while(up.length>=2&&cross(up[up.length-2],up[up.length-1],p)<=0)up.pop();up.push(p);}
-  lo.pop();up.pop();return lo.concat(up);
-}
-function area(h){let a=0;for(let i=0;i<h.length;i++){const p=h[i],q=h[(i+1)%h.length];a+=p[0]*q[1]-q[0]*p[1];}return Math.abs(a)/2;}
-// reduce a convex polygon to 4 corners by dropping the least significant vertex each time
-function toQuad(h){
-  h=h.slice();
-  while(h.length>4){
-    let k=0,m=1e9;
-    for(let i=0;i<h.length;i++){const t=Math.abs(cross(h[(i+h.length-1)%h.length],h[i],h[(i+1)%h.length]));if(t<m){m=t;k=i;}}
-    h.splice(k,1);
-  }
-  return h;
-}
-// long side / short side of the smallest rotated rectangle around the hull
-function minRatio(h){
-  let best=1e9,r=1;
-  for(let a=0;a<90;a+=5){
-    const t=a*Math.PI/180,c=Math.cos(t),s=Math.sin(t);
-    let u0=1e9,u1=-1e9,v0=1e9,v1=-1e9;
-    for(const p of h){const u=p[0]*c+p[1]*s,v=-p[0]*s+p[1]*c;if(u<u0)u0=u;if(u>u1)u1=u;if(v<v0)v0=v;if(v>v1)v1=v;}
-    const w=u1-u0,hh=v1-v0;
-    if(w*hh<best){best=w*hh;r=Math.max(w,hh)/Math.max(1,Math.min(w,hh));}
-  }
-  return r;
-}
+    <label>
+      Minimum confidence
+      <input id="minConfidence" type="range" min="0" max="100" value="55">
+      <span id="minConfidenceVal">55%</span>
+    </label>
 
-/* ---------- detection ---------- */
-function detect(data,W,H,P){
-  const N=W*H, edge=new Uint8Array(N), d=new Uint8Array(N);
-  // 1. edges: robust colour-channel gradient; increase processing width for real objects
-  for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){
-    const i=y*W+x;let m=0;
-    for(let c=0;c<3;c++){
-      const gx=Math.abs(data[(i+1)*4+c]-data[(i-1)*4+c]);
-       const gy=Math.abs(data[(i+W)*4+c]-data[(i-W)*4+c]);
-       const g=gx+gy;
-      if(g>m)m=g;
+    <label>
+      Processing width
+      <select id="procWidth">
+        <option>120</option>
+        <option selected>160</option>
+        <option>240</option>
+      </select>
+    </label>
+
+    <label>
+      View
+      <select id="view">
+        <option value="camera" selected>Camera</option>
+        <option value="edges">Edge map (debugging)</option>
+      </select>
+    </label>
+  </div>
+
+  <video id="video" playsinline muted style="display:none;"></video>
+  <canvas id="source" style="display:none;"></canvas>
+  <canvas id="output" width="640" height="480"></canvas>
+  <div id="status">Loading OpenCV.js...</div>
+
+  <script>
+    const video = document.getElementById("video");
+    const sourceCanvas = document.getElementById("source");
+    const outputCanvas = document.getElementById("output");
+    const statusEl = document.getElementById("status");
+    const sourceCtx = sourceCanvas.getContext("2d", { willReadFrequently: true });
+
+    let mode = "stopped";
+    let rafId = null;
+    let cameraStream = null;
+    let lastTime = performance.now();
+    let fps = 0;
+    let imageDirty = true;
+
+    window.lastDetectionCount = 0;
+
+    function clamp01(x) {
+      return Math.max(0, Math.min(1, x));
     }
-    if(m>P.thr)edge[i]=1;
-  }
-  // 2. thicken edges to close small gaps; frame border counts as a wall
-  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
-    const i=y*W+x;
-    d[i]=(x===0||y===0||x===W-1||y===H-1)?1:(edge[i]|edge[i-1]|edge[i+1]|edge[i-W]|edge[i+W]|edge[i-W-1]|edge[i-W+1]|edge[i+W-1]|edge[i+W+1]);
-  }
-  // 3. label the regions enclosed by edges
-  const lab=new Int32Array(N), stack=new Int32Array(N), off=[-1,1,-W,W];
-  const minA=P.minA*N, maxA=0.35*N, faces=[];
-  let nl=0;
-  for(let s=0;s<N;s++){
-    if(d[s]||lab[s])continue;
-    nl++;let sp=0;stack[sp++]=s;lab[s]=nl;
-    let a=0,x0=W,x1=0,y0=H,y1=0;const pts=[];
-    while(sp){
-      const i=stack[--sp],x=i%W,y=(i/W)|0;a++;
-      if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
-      let b=false;
-      for(const o of off){const j=i+o;if(d[j]){b=true;}else if(!lab[j]){lab[j]=nl;stack[sp++]=j;}}
-      if(b&&a<=maxA)pts.push([x,y]);
+
+    function bindSlider(sliderId, spanId, suffix) {
+      const slider = document.getElementById(sliderId);
+      const span = document.getElementById(spanId);
+
+      const update = () => {
+        span.textContent = slider.value + (suffix || "");
+        imageDirty = true;
+      };
+
+      slider.addEventListener("input", update);
+      update();
     }
-    // 4. keep regions shaped like a cube face: convex, four-cornered, not stretched
-    if(a<minA||a>maxA||x0<=1||y0<=1||x1>=W-2||y1>=H-2)continue;
-    const h=hull(pts);if(h.length<3)continue;
-    const ha=area(h);if(ha<1)continue;
-    const sol=Math.min(1,a/ha), q=area(toQuad(h))/ha;
-    if(sol<.8||q<.85||minRatio(h)>2.5)continue;
-    faces.push({h,q,a,x0,x1,y0,y1});
-  }
-  // 5. group touching faces of similar size (a cube shows 1 to 3 faces)
-  const par=faces.map((_,i)=>i), find=i=>par[i]===i?i:(par[i]=find(par[i]));
-  const gapBase=2.5*W/160;
-  for(let i=0;i<faces.length;i++)for(let j=i+1;j<faces.length;j++){
-    const f=faces[i],g=faces[j];
-    const dx=Math.max(0,Math.max(f.x0,g.x0)-Math.min(f.x1,g.x1)), dy=Math.max(0,Math.max(f.y0,g.y0)-Math.min(f.y1,g.y1));
-    const gap=gapBase+0.08*Math.sqrt(Math.max(f.a,g.a)), r=f.a/g.a;
-    if(dx<=gap&&dy<=gap&&r>.33&&r<3)par[find(i)]=find(j);
-  }
-  const groups=new Map();
-  faces.forEach((f,i)=>{const r=find(i);if(!groups.has(r))groups.set(r,[]);groups.get(r).push(f);});
-  const cubes=[];
-  for(const g of groups.values()){
-    if(g.length<2||g.length>3)continue; // a cube must show at least two adjoining faces
-    const hl=hull(g.flatMap(f=>f.h));
-    const fs=g.reduce((s,f)=>s+Math.min(1,Math.max(0,(f.q-.8)/.2)),0)/g.length;
-    const conf=.55*fs+.15+[0,.10,.18,.25][g.length];
-    if(conf<P.conf)continue;
-    const xs=hl.map(p=>p[0]),ys=hl.map(p=>p[1]);
-    cubes.push({conf,n:g.length,hull:hl.map(p=>[p[0]/W,p[1]/H]),faces:g.map(f=>f.h.map(p=>[p[0]/W,p[1]/H])),
-      cx:(Math.min(...xs)+Math.max(...xs))/2/W, cy:(Math.min(...ys)+Math.max(...ys))/2/H});
-  }
-  return {cubes,d};
-}
 
-/* ---------- tiny tracker: hides one-frame flickers, bridges short dropouts ---------- */
-function track(cubes){
-  for(const t of tracks)t.seen=false;
-  for(const c of cubes){
-    let best=null,bd=1e9;
-    for(const t of tracks){if(t.seen)continue;const dd=Math.hypot(t.c.cx-c.cx,t.c.cy-c.cy);if(dd<bd){bd=dd;best=t;}}
-    if(best&&bd<.15){best.c=c;best.hits++;best.miss=0;best.seen=true;}
-    else tracks.push({c,hits:1,miss:0,seen:true});
-  }
-  for(const t of tracks)if(!t.seen)t.miss++;
-  tracks=tracks.filter(t=>t.miss<=4);
-  return tracks.filter(t=>t.hits>=2);
-}
+    bindSlider("edgeThreshold", "edgeThresholdVal");
+    bindSlider("minSize", "minSizeVal");
+    bindSlider("minConfidence", "minConfidenceVal", "%");
 
-/* ---------- drawing ---------- */
-function poly(P,VW,VH){vctx.beginPath();P.forEach((p,i)=>vctx[i?'lineTo':'moveTo'](p[0]*VW,p[1]*VH));vctx.closePath();}
-function drawCube(t,VW,VH){
-  const c=t.c, accent=getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()||'#19e3a0';
-  vctx.save();vctx.globalAlpha=t.miss?.45:1;vctx.lineJoin='round';
-  poly(c.hull,VW,VH);vctx.fillStyle='rgba(25,227,160,.2)';vctx.fill();
-  vctx.lineWidth=5;vctx.strokeStyle='#000';vctx.stroke();
-  vctx.lineWidth=2.5;vctx.strokeStyle='#19e3a0';vctx.stroke();
-  vctx.lineWidth=1;vctx.strokeStyle='rgba(255,255,255,.8)';
-  for(const f of c.faces){poly(f,VW,VH);vctx.stroke();}
-  const label=`Cube ${Math.round(c.conf*100)}%`;
-  vctx.font='600 15px system-ui,sans-serif';
-  const tw=vctx.measureText(label).width+14, top=Math.min(...c.hull.map(p=>p[1]))*VH, lx=Math.min(...c.hull.map(p=>p[0]))*VW;
-  const ly=top>26?top-26:Math.max(...c.hull.map(p=>p[1]))*VH+4;
-  vctx.fillStyle='#19e3a0';vctx.fillRect(lx,ly,tw,22);
-  vctx.fillStyle='#04140d';vctx.fillText(label,lx+7,ly+16);
-  vctx.restore();
-}
+    document.getElementById("procWidth").addEventListener("change", () => {
+      imageDirty = true;
+    });
 
-/* ---------- main loop ---------- */
-const dims=e=>e.videoWidth?[e.videoWidth,e.videoHeight]:e.naturalWidth?[e.naturalWidth,e.naturalHeight]:[e.width,e.height];
-function loop(){
-  requestAnimationFrame(loop);
-  if(!src)return;
-  const [sw,sh]=dims(src);if(!sw)return;
-  const W=+$('res').value,H=Math.round(W*sh/sw),VW=720,VH=Math.round(VW*sh/sw);
-  if(work.width!==W||work.height!==H){work.width=W;work.height=H;edgeC.width=W;edgeC.height=H;}
-  if(view.width!==VW||view.height!==VH){view.width=VW;view.height=VH;}
-  wctx.drawImage(src,0,0,W,H);
-  const t0=performance.now();
-  const r=detect(wctx.getImageData(0,0,W,H).data,W,H,{thr:+$('thr').value,minA:+$('mina').value/100,conf:+$('conf').value/100});
-  const shown=track(r.cubes), ms=performance.now()-t0;
-  if($('mode').value==='edge'){
-    const im=ectx.createImageData(W,H);
-    for(let i=0;i<W*H;i++){const v=r.d[i]?255:20;im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=v;im.data[i*4+3]=255;}
-    ectx.putImageData(im,0,0);vctx.imageSmoothingEnabled=false;vctx.drawImage(edgeC,0,0,VW,VH);vctx.imageSmoothingEnabled=true;
-  }else vctx.drawImage(src,0,0,VW,VH);
-  shown.forEach(t=>drawCube(t,VW,VH));
-  const now=performance.now();fps=fps*.9+(1000/(now-last))*.1;last=now;
-  $('stats').innerHTML=`Cubes found: <b>${shown.filter(t=>!t.miss).length}</b> &nbsp; Detection: <b>${ms.toFixed(1)} ms</b> &nbsp; <b>${fps.toFixed(0)}</b> fps &nbsp; ${W}×${H}`;
-}
+    document.getElementById("view").addEventListener("change", () => {
+      imageDirty = true;
+    });
 
-/* ---------- sources ---------- */
-function stopCam(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}$('stop').hidden=true;}
-$('cam').onclick=async()=>{
-  stopCam();
-  try{
-    stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:'environment'}});
-    const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=stream;await v.play();
-    src=v;tracks=[];$('stop').hidden=false;
-  }catch(e){$('stats').textContent='Camera unavailable ('+e.name+'). Allow camera access, or try Demo cube / Load image.';}
-};
-$('stop').onclick=()=>{stopCam();src=null;$('stats').textContent='Camera stopped.';};
-$('file').onchange=e=>{
-  const f=e.target.files[0];if(!f)return;stopCam();
-  const im=new Image();im.onload=()=>{src=im;tracks=[];};im.src=URL.createObjectURL(f);
-};
-$('demo').onclick=()=>{
-  stopCam();
-  const c=document.createElement('canvas');c.width=640;c.height=480;const g=c.getContext('2d');
-  const bg=g.createLinearGradient(0,0,0,480);bg.addColorStop(0,'#59606a');bg.addColorStop(1,'#464c55');
-  g.fillStyle=bg;g.fillRect(0,0,640,480);
-  const face=(pts,col)=>{g.beginPath();pts.forEach((p,i)=>g[i?'lineTo':'moveTo'](p[0],p[1]));g.closePath();g.fillStyle=col;g.fill();};
-  face([[320,120],[424,180],[320,240],[216,180]],'#f0f0f0');
-  face([[216,180],[320,240],[320,360],[216,300]],'#b2b2b2');
-  face([[320,240],[424,180],[424,300],[320,360]],'#6c6c6c');
-  src=c;tracks=[];
-};
-['thr','mina','conf'].forEach(id=>$(id).oninput=()=>$(id+'V').textContent=$(id).value);
-loop();
-</script>
+    document.getElementById("startCamera").onclick = startCamera;
+    document.getElementById("demo").onclick = startDemo;
+    document.getElementById("stop").onclick = stopAll;
+    document.getElementById("imageFile").onchange = loadImage;
+
+    function startLoop() {
+      if (rafId === null) {
+        lastTime = performance.now();
+        rafId = requestAnimationFrame(tick);
+      }
+    }
+
+    function stopLoop() {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    }
+
+    function stopAll() {
+      mode = "stopped";
+      stopLoop();
+
+      if (cameraStream) {
+        cameraStream.getTracks().forEach(track => track.stop());
+        cameraStream = null;
+      }
+
+      video.srcObject = null;
+      statusEl.textContent = "Stopped.";
+    }
+
+    async function startCamera() {
+      stopAll();
+      statusEl.textContent = "Starting camera...";
+
+      try {
+        cameraStream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            width: { ideal: 640 },
+            height: { ideal: 480 }
+          },
+          audio: false
+        });
+
+        video.srcObject = cameraStream;
+        await video.play();
+
+        mode = "camera";
+        statusEl.textContent = "Camera running.";
+        startLoop();
+      } catch (err) {
+        statusEl.textContent =
+          "Camera error: " + err.message +
+          "\n\nIf this page was opened as a local file, camera access may be blocked." +
+          "\nServe this folder with: python3 -m http.server" +
+          "\nThen open: http://localhost:8000/cube_detector.html";
+      }
+    }
+
+    function startDemo() {
+      stopAll();
+
+      sourceCanvas.width = 320;
+      sourceCanvas.height = 240;
+
+      mode = "demo";
+      statusEl.textContent = "Demo running.";
+      startLoop();
+    }
+
+    function loadImage(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+
+      stopAll();
+
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+
+      img.onload = () => {
+        sourceCanvas.width = img.naturalWidth;
+        sourceCanvas.height = img.naturalHeight;
+        sourceCtx.drawImage(img, 0, 0);
+
+        mode = "image";
+        imageDirty = true;
+
+        statusEl.textContent = "Loaded image. Detector re-runs when settings change.";
+        startLoop();
+
+        URL.revokeObjectURL(url);
+      };
+
+      img.onerror = () => {
+        statusEl.textContent = "Could not load image.";
+        URL.revokeObjectURL(url);
+      };
+
+      img.src = url;
+    }
+
+    function tick() {
+      if (mode === "stopped") {
+        rafId = null;
+        return;
+      }
+
+      rafId = requestAnimationFrame(tick);
+
+      if (!window.cvReady) {
+        return;
+      }
+
+      try {
+        if (mode === "camera") {
+          if (video.readyState >= video.HAVE_ENOUGH_DATA && video.videoWidth > 0) {
+            sourceCanvas.width = video.videoWidth;
+            sourceCanvas.height = video.videoHeight;
+            sourceCtx.drawImage(video, 0, 0, sourceCanvas.width, sourceCanvas.height);
+            processAndShow();
+          }
+        } else if (mode === "demo") {
+          drawDemoCube();
+          processAndShow();
+        } else if (mode === "image") {
+          if (imageDirty) {
+            processAndShow();
+            imageDirty = false;
+          }
+        }
+      } catch (err) {
+        statusEl.textContent = "Loop error: " + err.message;
+        console.error(err);
+      }
+    }
+
+    function processAndShow() {
+      if (!window.cvReady) return;
+      if (sourceCanvas.width === 0 || sourceCanvas.height === 0) return;
+
+      let src = null;
+      let display = null;
+
+      try {
+        src = cv.imread(sourceCanvas);
+        display = detectAndDraw(src);
+
+        cv.imshow(outputCanvas, display);
+
+        const now = performance.now();
+        const dt = now - lastTime;
+        lastTime = now;
+
+        fps = 0.9 * fps + 0.1 * (1000 / Math.max(1, dt));
+
+        statusEl.textContent =
+          "Mode: " + mode +
+          " | FPS: " + fps.toFixed(1) +
+          " | detections: " + (window.lastDetectionCount || 0);
+      } catch (err) {
+        statusEl.textContent = "Processing error: " + err.message;
+        console.error(err);
+      } finally {
+        if (src) src.delete();
+        if (display) display.delete();
+      }
+    }
+
+    function rectIoU(a, b) {
+      const x1 = Math.max(a.x, b.x);
+      const y1 = Math.max(a.y, b.y);
+      const x2 = Math.min(a.x + a.width, b.x + b.width);
+      const y2 = Math.min(a.y + a.height, b.y + b.height);
+
+      const interW = Math.max(0, x2 - x1);
+      const interH = Math.max(0, y2 - y1);
+      const inter = interW * interH;
+
+      const union = a.width * a.height + b.width * b.height - inter;
+      return union > 0 ? inter / union : 0;
+    }
+
+    function scoreBox(areaPct, minSizePct, convex, vertices, fill, aspect, density) {
+      let score = 0;
+
+      if (areaPct >= minSizePct) {
+        score += 15;
+      }
+
+      if (convex) {
+        score += 12;
+      }
+
+      if (vertices === 4) {
+        score += 20;
+        score += 10 * clamp01((fill - 0.80) / 0.20);
+      } else if (vertices >= 5 && vertices <= 6) {
+        score += 35;
+      } else if (vertices >= 7 && vertices <= 8) {
+        score += 28;
+      } else if (vertices >= 9 && vertices <= 10) {
+        score += 12;
+      }
+
+      if (fill >= 0.55 && fill <= 0.99) {
+        score += 20 * clamp01((fill - 0.55) / 0.40);
+      }
+
+      if (aspect >= 0.25 && aspect <= 4.0) {
+        score += 8;
+      }
+
+      if (density >= 0.015 && density <= 0.45) {
+        if (density < 0.05) {
+          score += 10 * (density / 0.05);
+        } else if (density <= 0.20) {
+          score += 15;
+        } else {
+          score += 15 * clamp01(1 - (density - 0.20) / 0.25);
+        }
+      }
+
+      return Math.max(0, Math.min(100, score));
+    }
+
+    function detectAndDraw(srcRgba) {
+      const edgeThreshold = parseInt(document.getElementById("edgeThreshold").value, 10);
+      const minSize = parseFloat(document.getElementById("minSize").value);
+      const minConfidence = parseFloat(document.getElementById("minConfidence").value);
+      const procWidth = parseInt(document.getElementById("procWidth").value, 10);
+      const view = document.getElementById("view").value;
+
+      if (!srcRgba || srcRgba.rows === 0 || srcRgba.cols === 0) {
+        return new cv.Mat();
+      }
+
+      const procHeight = Math.max(
+        1,
+        Math.round(srcRgba.rows * procWidth / Math.max(1, srcRgba.cols))
+      );
+
+      let small = new cv.Mat();
+      cv.resize(srcRgba, small, new cv.Size(procWidth, procHeight), 0, 0, cv.INTER_AREA);
+
+      let gray = new cv.Mat();
+      cv.cvtColor(small, gray, cv.COLOR_RGBA2GRAY);
+
+      let blur = new cv.Mat();
+      cv.GaussianBlur(gray, blur, new cv.Size(5, 5), 0);
+
+      let edges = new cv.Mat();
+      const high = Math.max(edgeThreshold + 20, Math.round(edgeThreshold * 2.5));
+      cv.Canny(blur, edges, edgeThreshold, high);
+
+      let kernel = cv.getStructuringElement(cv.MORPH_RECT, new cv.Size(3, 3));
+
+      let closed = new cv.Mat();
+      cv.morphologyEx(edges, closed, cv.MORPH_CLOSE, kernel);
+      cv.morphologyEx(closed, closed, cv.MORPH_CLOSE, kernel);
+      cv.dilate(closed, closed, kernel);
+
+      let contours = new cv.MatVector();
+      let hierarchy = new cv.Mat();
+
+      cv.findContours(
+        closed,
+        contours,
+        hierarchy,
+        cv.RETR_EXTERNAL,
+        cv.CHAIN_APPROX_SIMPLE
+      );
+
+      const frameArea = small.rows * small.cols;
+      let candidates = [];
+
+      for (let i = 0; i < contours.size(); i++) {
+        let cnt = contours.get(i);
+
+        let area = cv.contourArea(cnt, false);
+        let areaPct = 100 * area / frameArea;
+
+        if (areaPct < minSize || areaPct > 95) {
+          cnt.delete();
+          continue;
+        }
+
+        let peri = cv.arcLength(cnt, true);
+        if (peri <= 0) {
+          cnt.delete();
+          continue;
+        }
+
+        let approx = new cv.Mat();
+        cv.approxPolyDP(cnt, approx, 0.02 * peri, true);
+
+        let vertices = approx.rows;
+
+        if (vertices < 4 || vertices > 12) {
+          approx.delete();
+          cnt.delete();
+          continue;
+        }
+
+        let convex = false;
+        try {
+          convex = cv.isContourConvex(cnt);
+        } catch (err) {
+          convex = false;
+        }
+
+        let rect = cv.boundingRect(cnt);
+        let fill = area / Math.max(1, rect.width * rect.height);
+        let aspect = rect.width / Math.max(1, rect.height);
+
+        let mask = cv.Mat.zeros(small.rows, small.cols, cv.CV_8UC1);
+        let cntVec = new cv.MatVector();
+        cntVec.push_back(cnt);
+
+        cv.drawContours(mask, cntVec, 0, new cv.Scalar(255), -1);
+
+        let internal = new cv.Mat();
+        cv.bitwise_and(edges, mask, internal);
+
+        let edgePx = cv.countNonZero(internal);
+        let density = edgePx / Math.max(1, area);
+
+        let score = scoreBox(
+          areaPct,
+          minSize,
+          convex,
+          vertices,
+          fill,
+          aspect,
+          density
+        );
+
+        if (score >= minConfidence) {
+          candidates.push({
+            score: score,
+            approx: approx.clone(),
+            rect: rect,
+            vertices: vertices
+          });
+        }
+
+        cntVec.delete();
+        mask.delete();
+        internal.delete();
+        approx.delete();
+        cnt.delete();
+      }
+
+      candidates.sort((a, b) => b.score - a.score);
+
+      let keep = [];
+
+      for (const candidate of candidates) {
+        let overlaps = false;
+
+        for (const kept of keep) {
+          if (rectIoU(candidate.rect, kept.rect) >= 0.45) {
+            overlaps = true;
+            break;
+          }
+        }
+
+        if (!overlaps) {
+          keep.push(candidate);
+        }
+      }
+
+      let display;
+
+      if (view === "edges") {
+        display = new cv.Mat();
+        cv.cvtColor(edges, display, cv.COLOR_GRAY2RGBA);
+      } else {
+        display = small.clone();
+      }
+
+      window.lastDetectionCount = keep.length;
+
+      for (const k of keep) {
+        let ptsVec = new cv.MatVector();
+        ptsVec.push_back(k.approx);
+
+        cv.polylines(
+          display,
+          ptsVec,
+          true,
+          new cv.Scalar(0, 255, 0, 255),
+          2
+        );
+
+        const label = Math.round(k.score) + "% " + k.vertices + "v";
+        const org = new cv.Point(k.rect.x, Math.max(10, k.rect.y - 4));
+
+        cv.putText(
+          display,
+          label,
+          org,
+          cv.FONT_HERSHEY_SIMPLEX,
+          0.40,
+          new cv.Scalar(0, 0, 0, 255),
+          2
+        );
+
+        cv.putText(
+          display,
+          label,
+          org,
+          cv.FONT_HERSHEY_SIMPLEX,
+          0.40,
+          new cv.Scalar(0, 255, 0, 255),
+          1
+        );
+
+        ptsVec.delete();
+      }
+
+      for (const candidate of candidates) {
+        candidate.approx.delete();
+      }
+
+      small.delete();
+      gray.delete();
+      blur.delete();
+      edges.delete();
+      kernel.delete();
+      closed.delete();
+      contours.delete();
+      hierarchy.delete();
+
+      return display;
+    }
+
+    function drawDemoCube() {
+      const W = 320;
+      const H = 240;
+
+      sourceCanvas.width = W;
+      sourceCanvas.height = H;
+
+      sourceCtx.fillStyle = "#e8e8e8";
+      sourceCtx.fillRect(0, 0, W, H);
+
+      const t = performance.now() * 0.001;
+      const rx = 0.45 + 0.25 * Math.sin(t * 0.7);
+      const ry = t * 0.9;
+
+      const vertices = [
+        [-1, -1, -1],
+        [1, -1, -1],
+        [1, 1, -1],
+        [-1, 1, -1],
+        [-1, -1, 1],
+        [1, -1, 1],
+        [1, 1, 1],
+        [-1, 1, 1]
+      ];
+
+      const faces = [
+        [0, 1, 2, 3],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [1, 2, 6, 5],
+        [2, 3, 7, 6],
+        [3, 0, 4, 7]
+      ];
+
+      const shades = [
+        "#c9c9c9",
+        "#b0b0b0",
+        "#d8d8d8",
+        "#a8a8a8",
+        "#c0c0c0",
+        "#bdbdbd"
+      ];
+
+      function rotY(p) {
+        const x = p[0];
+        const y = p[1];
+        const z = p[2];
+        const c = Math.cos(ry);
+        const s = Math.sin(ry);
+        return [c * x + s * z, y, -s * x + c * z];
+      }
+
+      function rotX(p) {
+        const x = p[0];
+        const y = p[1];
+        const z = p[2];
+        const c = Math.cos(rx);
+        const s = Math.sin(rx);
+        return [x, c * y - s * z, s * y + c * z];
+      }
+
+      let pts = vertices.map(p => rotX(rotY(p)));
+
+      pts = pts.map(p => [p[0], p[1], p[2] + 4]);
+
+      const proj = pts.map(p => {
+        const f = 3.2;
+        const scale = f / (f + p[2]);
+        return [
+          W / 2 + p[0] * 70 * scale,
+          H / 2 + p[1] * 70 * scale,
+          p[2]
+        ];
+      });
+
+      const order = faces
+        .map((face, index) => {
+          const z = face.reduce((sum, vi) => sum + pts[vi][2], 0) / face.length;
+          return { index, z };
+        })
+        .sort((a, b) => b.z - a.z);
+
+      order.forEach(item => {
+        const face = faces[item.index];
+
+        sourceCtx.beginPath();
+
+        face.forEach((vi, j) => {
+          const x = proj[vi][0];
+          const y = proj[vi][1];
+
+          if (j === 0) {
+            sourceCtx.moveTo(x, y);
+          } else {
+            sourceCtx.lineTo(x, y);
+          }
+        });
+
+        sourceCtx.closePath();
+
+        sourceCtx.fillStyle = shades[item.index % shades.length];
+        sourceCtx.fill();
+
+        sourceCtx.strokeStyle = "#111";
+        sourceCtx.lineWidth = 4;
+        sourceCtx.stroke();
+      });
+    }
+  </script>
 </body>
 </html>
