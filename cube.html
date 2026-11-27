@@ -1,0 +1,2273 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>3D Cardboard Cube &amp; Block Detector</title>
+  <!-- Load Tailwind CSS for responsive, mobile-first styling -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Load Inter font with clean system fallback -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+</head>
+<body class="bg-slate-950 text-slate-100 font-sans antialiased overflow-x-hidden min-h-screen selection:bg-emerald-500/30">
+  <div class="max-w-4xl mx-auto px-3 sm:px-5 py-4 sm:py-6 pb-12 space-y-4">
+    <!-- Header -->
+    <header class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-950/60 shrink-0">
+            <!-- Inline SVG 3D Cube Icon -->
+            <svg class="w-5 h-5 text-slate-950" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2 3 7v10l9 5 9-5V7l-9-5Z" />
+              <path d="M12 22V12" />
+              <path d="M12 12 3 7" />
+              <path d="M12 12 21 7" />
+            </svg>
+          </div>
+          <h1 class="text-xl sm:text-2xl font-bold tracking-tight text-white">3D Cardboard Cube &amp; Block Detector</h1>
+        </div>
+        <p class="text-xs sm:text-sm text-slate-400 mt-1">
+          Noise-tolerant 3D multi-face segmentation &amp; shading verification. Detects real cardboard cubes while rejecting flat 2D squares.
+        </p>
+      </div>
+      <div id="statusBadge" class="inline-flex items-center gap-2 self-start sm:self-center px-3 py-1.5 rounded-full text-xs font-medium bg-slate-900 border border-slate-800 text-slate-300 shrink-0">
+        <span id="statusDot" class="w-2 h-2 rounded-full bg-emerald-400"></span>
+        <span id="statusLabel">Demo Ready</span>
+      </div>
+    </header>
+
+    <!-- Inline Notification / Error Banner (replaces alert()) -->
+    <div id="toastBanner" class="hidden rounded-xl border px-3.5 py-2.5 text-sm flex items-start justify-between gap-3 transition-all" role="status" aria-live="polite">
+      <div class="flex items-start gap-2.5">
+        <svg class="w-5 h-5 shrink-0 mt-0.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"></circle>
+          <path d="M12 16v-4"></path>
+          <path d="M12 8h.01"></path>
+        </svg>
+        <span id="toastText"></span>
+      </div>
+      <button id="toastClose" type="button" class="text-xs opacity-75 hover:opacity-100 px-1.5 py-0.5 rounded-md">Dismiss</button>
+    </div>
+
+    <!-- Interactive Canvas Stage -->
+    <section class="relative rounded-2xl overflow-hidden bg-slate-900 border border-slate-800 shadow-2xl shadow-black/50">
+      <!-- Calibration Instruction Overlay Banner -->
+      <div id="calPrompt" class="hidden absolute top-3 left-3 right-3 z-20 pointer-events-none flex justify-center">
+        <div class="bg-amber-500/95 text-slate-950 font-semibold text-xs sm:text-sm px-4 py-2 rounded-full shadow-lg flex items-center gap-2">
+          <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+            <circle cx="12" cy="12" r="7"></circle>
+            <path d="M12 2v4M12 18v4M2 12h4M18 12h4"></path>
+          </svg>
+          <span>Tap directly on a face of your cardboard cube to calibrate material</span>
+        </div>
+      </div>
+
+      <!-- Frozen Frame Indicator -->
+      <div id="frozenBadge" class="hidden absolute top-3 right-3 z-20 pointer-events-none bg-sky-500/90 text-slate-950 font-bold text-xs px-3 py-1 rounded-full shadow-md tracking-wide">
+        FROZEN SNAPSHOT
+      </div>
+
+      <!-- Main Display Canvas -->
+      <canvas id="view" class="block w-full h-auto bg-black touch-manipulation cursor-default"></canvas>
+
+      <!-- Active Material Filter Floating Bar -->
+      <div id="materialBar" class="hidden bg-slate-900/95 border-t border-slate-800 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 text-xs sm:text-sm">
+          <span id="matSwatch" class="w-5 h-5 rounded-md border border-white/30 shadow-inner shrink-0"></span>
+          <span id="matLabel" class="font-medium text-emerald-300">Filtering for tapped material</span>
+          <span id="matMeta" class="text-xs text-slate-400 hidden sm:inline"></span>
+        </div>
+        <button id="clearMatBtn" type="button" class="text-xs font-medium px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition">
+          Clear Material Filter
+        </button>
+      </div>
+    </section>
+
+    <!-- Primary Controls Bar (Large Touch-Friendly Buttons) -->
+    <section class="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
+      <button id="camBtn" type="button" class="col-span-2 sm:col-span-1 flex-1 sm:flex-none min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-slate-950 font-semibold text-sm shadow-lg shadow-emerald-950/50 transition">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+          <circle cx="12" cy="13" r="3" />
+        </svg>
+        <span>Start Camera</span>
+      </button>
+
+      <button id="flipBtn" type="button" disabled class="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-800 text-slate-200 font-medium text-sm transition">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+          <path d="M16 16h5v5" />
+        </svg>
+        <span>Flip Cam</span>
+      </button>
+
+      <button id="freezeBtn" type="button" disabled class="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed border border-slate-800 text-slate-200 font-medium text-sm transition">
+        <svg id="freezeIcon" class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="6" y="4" width="4" height="16" />
+          <rect x="14" y="4" width="4" height="16" />
+        </svg>
+        <span id="freezeText">Freeze</span>
+      </button>
+
+      <button id="demoBtn" type="button" class="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-amber-300 font-medium text-sm transition">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2 3 7v10l9 5 9-5V7l-9-5Z" />
+          <path d="M12 22V12" />
+          <path d="M12 12 3 7" />
+          <path d="M12 12 21 7" />
+        </svg>
+        <span>Cardboard Demo</span>
+      </button>
+
+      <label class="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 font-medium text-sm cursor-pointer transition">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <circle cx="9" cy="9" r="2" />
+          <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+        </svg>
+        <span>Load Photo</span>
+        <input id="fileInput" type="file" accept="image/*" class="hidden" />
+      </label>
+
+      <button id="stopBtn" type="button" class="hidden min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-rose-950/70 hover:bg-rose-900/80 border border-rose-800/70 text-rose-200 font-medium text-sm transition">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <rect x="6" y="6" width="12" height="12" rx="1" />
+        </svg>
+        <span>Stop</span>
+      </button>
+    </section>
+
+    <!-- Material Calibration Action Row -->
+    <section class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+      <button id="calibrateBtn" type="button" class="min-h-[44px] inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-100 font-medium text-sm transition">
+        <svg class="w-4 h-4 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="7"></circle>
+          <path d="M12 2v4M12 18v4M2 12h4M18 12h4"></path>
+        </svg>
+        <span id="calibrateBtnText">Tap Cube to Calibrate Material</span>
+      </button>
+
+      <button id="cardboardPresetBtn" type="button" class="min-h-[44px] inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-amber-950/40 hover:bg-amber-900/50 border border-amber-700/50 text-amber-200 font-medium text-sm transition">
+        <span class="w-3.5 h-3.5 rounded-full bg-[#b4895d] border border-amber-300/60 shrink-0"></span>
+        <span>Cardboard Preset</span>
+      </button>
+
+      <button id="clearMatBtnTop" type="button" class="min-h-[44px] inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 font-medium text-sm transition">
+        <span>Clear Material Filter</span>
+      </button>
+    </section>
+
+    <!-- Live Status Metrics Readout -->
+    <section class="grid grid-cols-2 sm:grid-cols-5 gap-2">
+      <div class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2.5">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400 font-medium">3D Cubes</div>
+        <div id="statCubes" class="text-lg font-bold text-emerald-400 tabular-nums">0</div>
+      </div>
+      <div class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2.5">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400 font-medium">2D Rejected</div>
+        <div id="stat2D" class="text-lg font-bold text-rose-400 tabular-nums">0</div>
+      </div>
+      <div class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2.5">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400 font-medium">Detect Time</div>
+        <div id="statMs" class="text-lg font-semibold text-slate-100 tabular-nums">0.0 ms</div>
+      </div>
+      <div class="rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2.5">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400 font-medium">FPS</div>
+        <div id="statFps" class="text-lg font-semibold text-slate-100 tabular-nums">0</div>
+      </div>
+      <div class="col-span-2 sm:col-span-1 rounded-xl bg-slate-900/90 border border-slate-800 px-3 py-2.5">
+        <div class="text-[11px] uppercase tracking-wider text-slate-400 font-medium">Resolution</div>
+        <div id="statRes" class="text-lg font-semibold text-slate-200 tabular-nums">200×150</div>
+      </div>
+    </section>
+
+    <!-- Tuning & Debug Controls Panel -->
+    <section class="rounded-2xl bg-slate-900/90 border border-slate-800 overflow-hidden">
+      <details open class="group">
+        <summary class="flex items-center justify-between px-4 py-3.5 cursor-pointer select-none hover:bg-slate-800/50 transition">
+          <div class="flex items-center gap-2">
+            <svg class="w-4 h-4 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+            <span class="font-semibold text-sm text-white">Detection &amp; Debug Tuning</span>
+          </div>
+          <span class="text-xs text-slate-400 group-open:rotate-180 transition-transform">▼</span>
+        </summary>
+
+        <div class="p-4 pt-1 border-t border-slate-800/80 space-y-4">
+          <!-- Mode & Width Selects -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+            <label class="flex flex-col gap-1.5 text-xs text-slate-300 font-medium">
+              <span>View Mode</span>
+              <select id="viewMode" class="w-full min-h-[42px] rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                <option value="cam" selected>Camera + 3D Overlay</option>
+                <option value="seg">Segmented Faces (Debug)</option>
+                <option value="edge">Smoothed Edges (Debug)</option>
+                <option value="mask">Material Mask (Debug)</option>
+              </select>
+            </label>
+
+            <label class="flex flex-col gap-1.5 text-xs text-slate-300 font-medium">
+              <span>Processing Width (px)</span>
+              <select id="procWidth" class="w-full min-h-[42px] rounded-xl bg-slate-950 border border-slate-700 px-3 py-2 text-sm text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500">
+                <option value="160">160 px (Fastest)</option>
+                <option value="200" selected>200 px (Balanced Default)</option>
+                <option value="240">240 px (Higher Detail)</option>
+                <option value="320">320 px (Sharpest)</option>
+              </select>
+            </label>
+          </div>
+
+          <!-- Toggle Switches -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <label class="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-950/70 border border-slate-800 cursor-pointer min-h-[48px]">
+              <div>
+                <div class="text-xs font-semibold text-slate-100">3D Only (require ≥2 faces)</div>
+                <div class="text-[11px] text-slate-400">Reject flat 2D squares</div>
+              </div>
+              <input id="strict3D" type="checkbox" checked class="w-5 h-5 accent-emerald-500 rounded cursor-pointer shrink-0" />
+            </label>
+
+            <label class="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-950/70 border border-slate-800 cursor-pointer min-h-[48px]">
+              <div>
+                <div class="text-xs font-semibold text-slate-100">Same-color block faces</div>
+                <div class="text-[11px] text-slate-400">Match cardboard chromaticity</div>
+              </div>
+              <input id="sameColor" type="checkbox" checked class="w-5 h-5 accent-emerald-500 rounded cursor-pointer shrink-0" />
+            </label>
+
+            <label class="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-950/70 border border-slate-800 cursor-pointer min-h-[48px]">
+              <div>
+                <div class="text-xs font-semibold text-slate-100">Show rejected 2D shapes</div>
+                <div class="text-[11px] text-slate-400">Dashed outline on flat quads</div>
+              </div>
+              <input id="show2D" type="checkbox" checked class="w-5 h-5 accent-rose-500 rounded cursor-pointer shrink-0" />
+            </label>
+          </div>
+
+          <!-- Sliders Grid -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-1">
+            <label class="flex flex-col gap-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300 font-medium">Color / Region sensitivity</span>
+                <span id="regTolV" class="font-bold text-emerald-400 tabular-nums">20</span>
+              </div>
+              <input id="regTol" type="range" min="8" max="48" step="1" value="20" class="w-full accent-emerald-400 h-2 bg-slate-800 rounded-lg cursor-pointer" />
+              <span class="text-[11px] text-slate-500">Higher merges grain; lower splits soft creases</span>
+            </label>
+
+            <label class="flex flex-col gap-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300 font-medium">Edge sensitivity</span>
+                <span id="edgeThrV" class="font-bold text-emerald-400 tabular-nums">26</span>
+              </div>
+              <input id="edgeThr" type="range" min="10" max="75" step="1" value="26" class="w-full accent-emerald-400 h-2 bg-slate-800 rounded-lg cursor-pointer" />
+              <span class="text-[11px] text-slate-500">Lower = stricter crease walls; higher = smoother</span>
+            </label>
+
+            <label class="flex flex-col gap-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300 font-medium">Min face shade diff</span>
+                <span id="shadeDiffV" class="font-bold text-emerald-400 tabular-nums">10</span>
+              </div>
+              <input id="shadeDiff" type="range" min="0" max="45" step="1" value="10" class="w-full accent-emerald-400 h-2 bg-slate-800 rounded-lg cursor-pointer" />
+              <span class="text-[11px] text-slate-500">Min brightness contrast across 3D faces</span>
+            </label>
+
+            <label class="flex flex-col gap-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300 font-medium">Min block size (%)</span>
+                <span id="minSizeV" class="font-bold text-emerald-400 tabular-nums">1.2%</span>
+              </div>
+              <input id="minSize" type="range" min="0.3" max="12.0" step="0.1" value="1.2" class="w-full accent-emerald-400 h-2 bg-slate-800 rounded-lg cursor-pointer" />
+              <span class="text-[11px] text-slate-500">Minimum total frame area for a cube</span>
+            </label>
+
+            <label class="flex flex-col gap-1.5">
+              <div class="flex justify-between text-xs">
+                <span class="text-slate-300 font-medium">Min confidence (%)</span>
+                <span id="minConfV" class="font-bold text-emerald-400 tabular-nums">55%</span>
+              </div>
+              <input id="minConf" type="range" min="25" max="92" step="1" value="55" class="w-full accent-emerald-400 h-2 bg-slate-800 rounded-lg cursor-pointer" />
+              <span class="text-[11px] text-slate-500">Threshold to confirm a 3D block</span>
+            </label>
+
+            <div class="flex items-end">
+              <button id="resetTuningBtn" type="button" class="w-full min-h-[40px] rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium px-3 py-2 border border-slate-700 transition">
+                Reset Sliders to Default
+              </button>
+            </div>
+          </div>
+        </div>
+      </details>
+    </section>
+
+    <!-- Practical Tips Card -->
+    <section class="rounded-2xl bg-slate-900/60 border border-slate-800/80 p-4 text-xs sm:text-sm text-slate-300 space-y-2">
+      <div class="font-semibold text-white flex items-center gap-2">
+        <svg class="w-4 h-4 text-teal-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M9.663 17h4.673M12 3v1m6.364 1.636-.707.707M21 12h-1M4 12H3m3.343-5.657-.707-.707m2.828 9.9a5 5 0 1 1 7.072 0l-.548.547A3.374 3.374 0 0 0 14 18.469V19a2 2 0 1 1-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z" />
+        </svg>
+        <span>Tips for Real Cardboard Cubes on Mobile</span>
+      </div>
+      <ul class="list-disc list-inside space-y-1 text-slate-400 text-xs leading-relaxed">
+        <li><strong class="text-slate-200">Show 2 or 3 faces:</strong> Hold your phone slightly above and angled toward a corner of the box so the top and side faces catch different lighting. A single straight-on face looks identical to a flat 2D square and will be rejected.</li>
+        <li><strong class="text-slate-200">Lock onto cardboard color:</strong> Tap <span class="text-amber-300">Tap Cube to Calibrate Material</span> (or <span class="text-amber-300">Cardboard Preset</span>) to filter out cluttered desks and walls while keeping lit and shadowed faces of the box visible.</li>
+        <li><strong class="text-slate-200">Freeze to tune:</strong> Tap <span class="text-sky-300">Freeze</span> on a live camera frame, switch View Mode to <em>Segmented Faces (Debug)</em>, and adjust <em>Color/Region sensitivity</em> until each face of your cube shows up as a clean separate color patch.</li>
+      </ul>
+    </section>
+  </div>
+
+  <script>
+    (() => {
+      'use strict';
+
+      /* ============================================================================
+         DOM REFERENCES & APPLICATION STATE
+         ============================================================================ */
+      const $ = (id) => document.getElementById(id);
+
+      const viewCanvas = $('view');
+      const vctx = viewCanvas.getContext('2d');
+
+      // Offscreen processing canvases
+      const workCanvas = document.createElement('canvas');
+      const wctx = workCanvas.getContext('2d', { willReadFrequently: true });
+      const debugCanvas = document.createElement('canvas');
+      const dctx = debugCanvas.getContext('2d');
+      const freezeCanvas = document.createElement('canvas');
+      const fctx = freezeCanvas.getContext('2d');
+
+      // Video element for live mobile camera
+      let videoEl = null;
+      let mediaStream = null;
+      let facingMode = 'environment'; // Default to rear camera on mobile
+      let activeSource = null;        // videoEl | Image | Canvas (demo or frozen)
+      let sourceKind = 'none';        // 'camera' | 'frozen' | 'demo' | 'image'
+      let loadedImageUrl = null;
+
+      // Calibration & Material Filter state
+      let calibrationTapMode = false;
+      let materialFilter = null; // { cr, cg, sat, tol, r, g, b, label }
+      let lastTapMarker = null;  // { xNorm, yNorm, time }
+
+      // Tracking & FPS state
+      let tracks = [];
+      let lastRejected2D = [];
+      let smoothFps = 0;
+      let lastFrameTime = performance.now();
+      let isStaticDirty = true;  // Forces immediate re-detection on static/frozen frames
+
+      // Reusable typed buffers (resized lazily when W*H changes to prevent GC pressure)
+      const buf = {
+        W: 0,
+        H: 0,
+        tmpR: null, tmpG: null, tmpB: null,
+        blurR: null, blurG: null, blurB: null,
+        Y: null, cr: null, cg: null, sat: null,
+        grad: null,
+        mask: null,
+        maskTmp: null,
+        labels: null,
+        queue: null,
+      };
+
+      /* ============================================================================
+         UI HELPERS (TOAST NOTIFICATIONS, STATUS, CONTROLS)
+         ============================================================================ */
+      let toastTimer = null;
+      function showToast(message, tone = 'info') {
+        const banner = $('toastBanner');
+        const text = $('toastText');
+        text.textContent = message;
+        banner.className = 'rounded-xl border px-3.5 py-2.5 text-sm flex items-start justify-between gap-3 transition-all';
+        if (tone === 'error') {
+          banner.classList.add('bg-rose-950/80', 'border-rose-700/80', 'text-rose-100');
+        } else if (tone === 'success') {
+          banner.classList.add('bg-emerald-950/80', 'border-emerald-700/80', 'text-emerald-100');
+        } else if (tone === 'warn') {
+          banner.classList.add('bg-amber-950/80', 'border-amber-700/80', 'text-amber-100');
+        } else {
+          banner.classList.add('bg-slate-900', 'border-slate-700', 'text-slate-100');
+        }
+        banner.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => banner.classList.add('hidden'), 6500);
+      }
+
+      $('toastClose').addEventListener('click', () => {
+        $('toastBanner').classList.add('hidden');
+      });
+
+      function setStatus(label, colorClass) {
+        $('statusLabel').textContent = label;
+        $('statusDot').className = `w-2 h-2 rounded-full ${colorClass}`;
+      }
+
+      function updateMaterialUI() {
+        const bar = $('materialBar');
+        if (!materialFilter) {
+          bar.classList.add('hidden');
+          return;
+        }
+        bar.classList.remove('hidden');
+        $('matSwatch').style.backgroundColor = `rgb(${materialFilter.r}, ${materialFilter.g}, ${materialFilter.b})`;
+        $('matLabel').textContent = materialFilter.label;
+        $('matMeta').textContent = `(r=${materialFilter.cr.toFixed(2)}, g=${materialFilter.cg.toFixed(2)}, tol=±${materialFilter.tol.toFixed(3)})`;
+      }
+
+      function setCalibrationTapMode(enabled) {
+        calibrationTapMode = enabled;
+        $('calPrompt').classList.toggle('hidden', !enabled);
+        viewCanvas.classList.toggle('cursor-crosshair', enabled);
+        viewCanvas.classList.toggle('cursor-default', !enabled);
+        const btn = $('calibrateBtn');
+        if (enabled) {
+          btn.classList.remove('bg-slate-900', 'border-slate-700', 'text-slate-100');
+          btn.classList.add('bg-amber-500', 'border-amber-400', 'text-slate-950');
+          $('calibrateBtnText').textContent = 'Tap Cube on Image Now (Cancel)';
+        } else {
+          btn.classList.add('bg-slate-900', 'border-slate-700', 'text-slate-100');
+          btn.classList.remove('bg-amber-500', 'border-amber-400', 'text-slate-950');
+          $('calibrateBtnText').textContent = 'Tap Cube to Calibrate Material';
+        }
+      }
+
+      /* ============================================================================
+         GEOMETRY HELPERS (CONVEX HULL, QUAD FIT, PARALLELOGRAM & ASPECT CHECKS)
+         ============================================================================ */
+      const cross2D = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+
+      /**
+       * Computes the convex hull of a 2D point set using Andrew's monotone chain.
+       */
+      function convexHull(points) {
+        if (points.length <= 3) return points.slice();
+        const pts = points.slice().sort((a, b) => (a[0] - b[0]) || (a[1] - b[1]));
+        const lower = [];
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i];
+          while (lower.length >= 2 && cross2D(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) {
+            lower.pop();
+          }
+          lower.push(p);
+        }
+        const upper = [];
+        for (let i = pts.length - 1; i >= 0; i--) {
+          const p = pts[i];
+          while (upper.length >= 2 && cross2D(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) {
+            upper.pop();
+          }
+          upper.push(p);
+        }
+        lower.pop();
+        upper.pop();
+        return lower.concat(upper);
+      }
+
+      /**
+       * Polygon area using the shoelace formula.
+       */
+      function polyArea(poly) {
+        let sum = 0;
+        const n = poly.length;
+        for (let i = 0; i < n; i++) {
+          const p = poly[i];
+          const q = poly[(i + 1) % n];
+          sum += p[0] * q[1] - q[0] * p[1];
+        }
+        return Math.abs(sum) * 0.5;
+      }
+
+      /**
+       * Reduces a convex polygon to its best-fit 4-vertex quadrilateral
+       * by iteratively dropping the vertex that contributes the least area.
+       */
+      function toQuad(hullPts) {
+        const h = hullPts.slice();
+        while (h.length > 4) {
+          let dropIdx = 0;
+          let minTri = Infinity;
+          const n = h.length;
+          for (let i = 0; i < n; i++) {
+            const prev = h[(i + n - 1) % n];
+            const curr = h[i];
+            const next = h[(i + 1) % n];
+            const tri = Math.abs(cross2D(prev, curr, next));
+            if (tri < minTri) {
+              minTri = tri;
+              dropIdx = i;
+            }
+          }
+          h.splice(dropIdx, 1);
+        }
+        return h;
+      }
+
+      /**
+       * Computes aspect ratio (long / short side) of the minimum-area rotated bounding box.
+       */
+      function minBoundingAspectRatio(hullPts) {
+        let bestArea = Infinity;
+        let bestRatio = 1;
+        for (let deg = 0; deg < 90; deg += 5) {
+          const rad = (deg * Math.PI) / 180;
+          const c = Math.cos(rad);
+          const s = Math.sin(rad);
+          let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+          for (let i = 0; i < hullPts.length; i++) {
+            const px = hullPts[i][0];
+            const py = hullPts[i][1];
+            const u = px * c + py * s;
+            const v = -px * s + py * c;
+            if (u < u0) u0 = u;
+            if (u > u1) u1 = u;
+            if (v < v0) v0 = v;
+            if (v > v1) v1 = v;
+          }
+          const w = u1 - u0;
+          const h = v1 - v0;
+          const boxArea = w * h;
+          if (boxArea < bestArea) {
+            bestArea = boxArea;
+            bestRatio = Math.max(w, h) / Math.max(1e-3, Math.min(w, h));
+          }
+        }
+        return bestRatio;
+      }
+
+      /**
+       * Evaluates whether a 4-vertex quad roughly matches a perspective-projected parallelogram
+       * (opposite sides roughly parallel and comparable in length; no ultra-sharp needle corners).
+       * Returns a score in [0, 1] or 0 if invalid.
+       */
+      function evaluateParallelogram(quad) {
+        if (quad.length !== 4) return 0;
+        const edges = [];
+        const lens = [];
+        for (let i = 0; i < 4; i++) {
+          const a = quad[i];
+          const b = quad[(i + 1) % 4];
+          const dx = b[0] - a[0];
+          const dy = b[1] - a[1];
+          const len = Math.hypot(dx, dy);
+          if (len < 2) return 0;
+          edges.push([dx / len, dy / len]);
+          lens.push(len);
+        }
+
+        // Opposite edge directional alignment (opposite edges run in opposite directions around CCW loop)
+        const cosOpp0 = -(edges[0][0] * edges[2][0] + edges[0][1] * edges[2][1]);
+        const cosOpp1 = -(edges[1][0] * edges[3][0] + edges[1][1] * edges[3][1]);
+
+        // Allow strong mobile camera perspective (~42 deg convergence => cos >= 0.72)
+        if (cosOpp0 < 0.70 || cosOpp1 < 0.70) return 0;
+
+        // Opposite side length ratio check (perspective foreshortening can shrink far edge down to ~0.42)
+        const ratio0 = Math.min(lens[0], lens[2]) / Math.max(lens[0], lens[2]);
+        const ratio1 = Math.min(lens[1], lens[3]) / Math.max(lens[1], lens[3]);
+        if (ratio0 < 0.38 || ratio1 < 0.38) return 0;
+
+        // Check interior corner angles (reject needle spikes < 16 deg or nearly flat > 166 deg)
+        for (let i = 0; i < 4; i++) {
+          const prev = edges[(i + 3) % 4];
+          const curr = edges[i];
+          // Interior corner cosine: dot(-prev, curr)
+          const cosCorner = -(prev[0] * curr[0] + prev[1] * curr[1]);
+          if (cosCorner > 0.96 || cosCorner < -0.97) return 0;
+        }
+
+        const alignScore = Math.min(1, ((cosOpp0 + cosOpp1) * 0.5 - 0.70) / 0.28);
+        const lenScore = Math.min(1, ((ratio0 + ratio1) * 0.5 - 0.38) / 0.55);
+        return 0.6 * alignScore + 0.4 * lenScore;
+      }
+
+      /**
+       * Simplifies a convex polygon for hull vertex counting (drops nearly collinear vertices).
+       */
+      function countSignificantCorners(hullPts) {
+        const n = hullPts.length;
+        if (n <= 3) return n;
+        let corners = 0;
+        for (let i = 0; i < n; i++) {
+          const prev = hullPts[(i + n - 1) % n];
+          const curr = hullPts[i];
+          const next = hullPts[(i + 1) % n];
+          const v1x = curr[0] - prev[0], v1y = curr[1] - prev[1];
+          const v2x = next[0] - curr[0], v2y = next[1] - curr[1];
+          const l1 = Math.hypot(v1x, v1y), l2 = Math.hypot(v2x, v2y);
+          if (l1 < 1e-3 || l2 < 1e-3) continue;
+          const cosTurn = (v1x * v2x + v1y * v2y) / (l1 * l2);
+          // Turn angle > ~18 degrees counts as a real polygon corner
+          if (cosTurn < 0.95) corners++;
+        }
+        return corners;
+      }
+
+      /**
+       * Computes two extreme endpoints of a pixel cloud (used to extract clean 3D crease lines).
+       */
+      function extractSegmentEndpoints(pts) {
+        if (!pts || pts.length < 2) return null;
+        let cx = 0, cy = 0;
+        for (let i = 0; i < pts.length; i++) {
+          cx += pts[i][0];
+          cy += pts[i][1];
+        }
+        cx /= pts.length;
+        cy /= pts.length;
+
+        let pA = pts[0], maxD1 = -1;
+        for (let i = 0; i < pts.length; i++) {
+          const d = (pts[i][0] - cx) ** 2 + (pts[i][1] - cy) ** 2;
+          if (d > maxD1) {
+            maxD1 = d;
+            pA = pts[i];
+          }
+        }
+        let pB = pts[0], maxD2 = -1;
+        for (let i = 0; i < pts.length; i++) {
+          const d = (pts[i][0] - pA[0]) ** 2 + (pts[i][1] - pA[1]) ** 2;
+          if (d > maxD2) {
+            maxD2 = d;
+            pB = pts[i];
+          }
+        }
+        return { a: pA, b: pB, len: Math.sqrt(maxD2) };
+      }
+
+      /* ============================================================================
+         BUFFER MANAGEMENT
+         ============================================================================ */
+      function ensureBuffers(W, H) {
+        if (buf.W === W && buf.H === H) return;
+        const N = W * H;
+        buf.W = W;
+        buf.H = H;
+        buf.tmpR = new Float32Array(N);
+        buf.tmpG = new Float32Array(N);
+        buf.tmpB = new Float32Array(N);
+        buf.blurR = new Float32Array(N);
+        buf.blurG = new Float32Array(N);
+        buf.blurB = new Float32Array(N);
+        buf.Y = new Float32Array(N);
+        buf.cr = new Float32Array(N);
+        buf.cg = new Float32Array(N);
+        buf.sat = new Float32Array(N);
+        buf.grad = new Float32Array(N);
+        buf.mask = new Uint8Array(N);
+        buf.maskTmp = new Uint8Array(N);
+        buf.labels = new Int32Array(N);
+        buf.queue = new Int32Array(N);
+      }
+
+      /* ============================================================================
+         STAGE 1: PREPROCESSING (3x3 GAUSSIAN BLUR, LUMINANCE, CHROMATICITY, SOBEL)
+         ============================================================================ */
+      function preprocess(rgba, W, H, matFilter) {
+        ensureBuffers(W, H);
+        const N = W * H;
+        const { tmpR, tmpG, tmpB, blurR, blurG, blurB, Y, cr, cg, sat, grad, mask, maskTmp } = buf;
+
+        // 1A. Separable 3x3 Gaussian blur: horizontal pass [1, 2, 1] / 4
+        for (let y = 0; y < H; y++) {
+          const row = y * W;
+          for (let x = 0; x < W; x++) {
+            const xm = x > 0 ? x - 1 : 0;
+            const xp = x < W - 1 ? x + 1 : W - 1;
+            const i0 = (row + xm) * 4;
+            const i1 = (row + x) * 4;
+            const i2 = (row + xp) * 4;
+            const o = row + x;
+            tmpR[o] = (rgba[i0] + 2 * rgba[i1] + rgba[i2]) * 0.25;
+            tmpG[o] = (rgba[i0 + 1] + 2 * rgba[i1 + 1] + rgba[i2 + 1]) * 0.25;
+            tmpB[o] = (rgba[i0 + 2] + 2 * rgba[i1 + 2] + rgba[i2 + 2]) * 0.25;
+          }
+        }
+
+        // 1B. Vertical pass [1, 2, 1] / 4 + Luminance, Chromaticity, Saturation
+        for (let y = 0; y < H; y++) {
+          const ym = y > 0 ? (y - 1) * W : 0;
+          const yc = y * W;
+          const yp = y < H - 1 ? (y + 1) * W : (H - 1) * W;
+          for (let x = 0; x < W; x++) {
+            const o = yc + x;
+            const r = (tmpR[ym + x] + 2 * tmpR[o] + tmpR[yp + x]) * 0.25;
+            const g = (tmpG[ym + x] + 2 * tmpG[o] + tmpG[yp + x]) * 0.25;
+            const b = (tmpB[ym + x] + 2 * tmpB[o] + tmpB[yp + x]) * 0.25;
+            blurR[o] = r;
+            blurG[o] = g;
+            blurB[o] = b;
+
+            Y[o] = 0.299 * r + 0.587 * g + 0.114 * b;
+            const sum = r + g + b + 0.001;
+            cr[o] = r / sum;
+            cg[o] = g / sum;
+            const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+            const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+            sat[o] = (maxC - minC) / (maxC + 1.0);
+          }
+        }
+
+        // 1C. Sobel Gradient Magnitude (combines luminance + RGB chromatic edges, scaled to 0..255)
+        grad.fill(0);
+        for (let y = 1; y < H - 1; y++) {
+          const row = y * W;
+          for (let x = 1; x < W - 1; x++) {
+            const i = row + x;
+            const tl = i - W - 1, tc = i - W, tr = i - W + 1;
+            const ml = i - 1,                 mr = i + 1;
+            const bl = i + W - 1, bc = i + W, br = i + W + 1;
+
+            const gxY = (-Y[tl] + Y[tr] - 2 * Y[ml] + 2 * Y[mr] - Y[bl] + Y[br]) * 0.25;
+            const gyY = (-Y[tl] - 2 * Y[tc] - Y[tr] + Y[bl] + 2 * Y[bc] + Y[br]) * 0.25;
+            const magY = Math.hypot(gxY, gyY);
+
+            const gxR = (-blurR[tl] + blurR[tr] - 2 * blurR[ml] + 2 * blurR[mr] - blurR[bl] + blurR[br]) * 0.25;
+            const gyR = (-blurR[tl] - 2 * blurR[tc] - blurR[tr] + blurR[bl] + 2 * blurR[bc] + blurR[br]) * 0.25;
+            const gxG = (-blurG[tl] + blurG[tr] - 2 * blurG[ml] + 2 * blurG[mr] - blurG[bl] + blurG[br]) * 0.25;
+            const gyG = (-blurG[tl] - 2 * blurG[tc] - blurG[tr] + blurG[bl] + 2 * blurG[bc] + blurG[br]) * 0.25;
+            const gxB = (-blurB[tl] + blurB[tr] - 2 * blurB[ml] + 2 * blurB[mr] - blurB[bl] + blurB[br]) * 0.25;
+            const gyB = (-blurB[tl] - 2 * blurB[tc] - blurB[tr] + blurB[bl] + 2 * blurB[bc] + blurB[br]) * 0.25;
+
+            const magRGB = Math.max(Math.hypot(gxR, gyR), Math.hypot(gxG, gyG), Math.hypot(gxB, gyB));
+            grad[i] = 0.55 * magY + 0.45 * magRGB;
+          }
+        }
+
+        // 1D. Optional Material Chromaticity Mask (allows wide luminance range for lit + shadowed cube faces)
+        if (!matFilter) {
+          mask.fill(1);
+        } else {
+          const tCr = matFilter.cr;
+          const tCg = matFilter.cg;
+          const tSat = matFilter.sat;
+          const tolSq = matFilter.tol * matFilter.tol;
+          const minSat = tSat > 0.10 ? tSat * 0.32 : 0;
+
+          for (let i = 0; i < N; i++) {
+            const yv = Y[i];
+            if (yv < 14 || yv > 250) {
+              maskTmp[i] = 0;
+              continue;
+            }
+            const dr = cr[i] - tCr;
+            const dg = cg[i] - tCg;
+            const distSq = dr * dr + dg * dg;
+            maskTmp[i] = (distSq <= tolSq && sat[i] >= minSat) ? 1 : 0;
+          }
+
+          // Quick 3x3 morphological closing (dilate then erode) to fill tiny tape glints / fiber speckles
+          mask.fill(0);
+          for (let y = 1; y < H - 1; y++) {
+            const row = y * W;
+            for (let x = 1; x < W - 1; x++) {
+              const i = row + x;
+              // Dilate
+              mask[i] = (
+                maskTmp[i] | maskTmp[i - 1] | maskTmp[i + 1] |
+                maskTmp[i - W] | maskTmp[i + W]
+              );
+            }
+          }
+          for (let y = 1; y < H - 1; y++) {
+            const row = y * W;
+            for (let x = 1; x < W - 1; x++) {
+              const i = row + x;
+              // Erode back into maskTmp, then copy
+              maskTmp[i] = (
+                mask[i] & mask[i - 1] & mask[i + 1] &
+                mask[i - W] & mask[i + W]
+              );
+            }
+          }
+          mask.set(maskTmp);
+        }
+      }
+
+      /* ============================================================================
+         STAGE 2: NOISE-TOLERANT FACE REGION SEGMENTATION
+         ============================================================================ */
+      function segmentRegions(W, H, params) {
+        const N = W * H;
+        const { Y, cr, cg, grad, mask, labels, queue } = buf;
+        labels.fill(0);
+
+        const edgeThr = params.edgeThr;
+        const seedEdgeThr = edgeThr * 0.52;
+        const regionLumTol = params.regTol;
+        const localLumTol = Math.max(6, regionLumTol * 0.58);
+        const regionChrTol = 0.024 + (regionLumTol / 48) * 0.036; // Adaptive chromaticity tolerance
+        const localChrTol = regionChrTol * 0.78;
+        const regionChrTolSq = regionChrTol * regionChrTol;
+        const localChrTolSq = localChrTol * localChrTol;
+
+        const regions = []; // 1-indexed via label - 1
+        let nextLabel = 0;
+
+        // 2A. Region Growing from clean interior seeds (avoids edge-mixed starting pixels)
+        for (let y = 1; y < H - 1; y++) {
+          const row = y * W;
+          for (let x = 1; x < W - 1; x++) {
+            const seed = row + x;
+            if (labels[seed] !== 0 || !mask[seed] || grad[seed] > seedEdgeThr) continue;
+
+            nextLabel++;
+            let qHead = 0;
+            let qTail = 0;
+            queue[qTail++] = seed;
+            labels[seed] = nextLabel;
+
+            const seedY = Y[seed];
+            let sumY = seedY;
+            let sumCr = cr[seed];
+            let sumCg = cg[seed];
+            let count = 1;
+
+            while (qHead < qTail) {
+              const idx = queue[qHead++];
+              const cx = idx % W;
+              const cy = (idx / W) | 0;
+              const meanY = sumY / count;
+              const meanCr = sumCr / count;
+              const meanCg = sumCg / count;
+              const curY = Y[idx];
+              const curCr = cr[idx];
+              const curCg = cg[idx];
+
+              // Inspect 4-connected neighbors
+              const nbs = [
+                cx > 1 ? idx - 1 : -1,
+                cx < W - 2 ? idx + 1 : -1,
+                cy > 1 ? idx - W : -1,
+                cy < H - 2 ? idx + W : -1,
+              ];
+
+              for (let k = 0; k < 4; k++) {
+                const nb = nbs[k];
+                if (nb < 0 || labels[nb] !== 0 || !mask[nb]) continue;
+
+                // Stop before strong Sobel crease walls
+                if (grad[nb] > edgeThr) continue;
+
+                // Check local step similarity + running region mean anchor (prevents leakage across soft creases)
+                const nbY = Y[nb];
+                if (Math.abs(nbY - curY) > localLumTol) continue;
+                if (Math.abs(nbY - meanY) > regionLumTol) continue;
+                if (Math.abs(nbY - seedY) > regionLumTol * 1.35) continue;
+
+                const dCrStep = cr[nb] - curCr;
+                const dCgStep = cg[nb] - curCg;
+                if (dCrStep * dCrStep + dCgStep * dCgStep > localChrTolSq) continue;
+
+                const dCrMean = cr[nb] - meanCr;
+                const dCgMean = cg[nb] - meanCg;
+                if (dCrMean * dCrMean + dCgMean * dCgMean > regionChrTolSq) continue;
+
+                labels[nb] = nextLabel;
+                queue[qTail++] = nb;
+                sumY += nbY;
+                sumCr += cr[nb];
+                sumCg += cg[nb];
+                count++;
+              }
+            }
+
+            regions.push({
+              label: nextLabel,
+              area: count,
+              sumY,
+              sumCr,
+              sumCg,
+              meanY: sumY / count,
+              meanCr: sumCr / count,
+              meanCg: sumCg / count,
+              borderPts: [],
+              frameTouchCount: 0,
+              minX: W, maxX: 0, minY: H, maxY: 0,
+            });
+          }
+        }
+
+        // 2B. Two-pass watershed-style expansion into thin unassigned Sobel crease walls
+        // This closes the 1-2px edge ridge cleanly between adjacent faces so faces meet flush.
+        const maxExpandLum = regionLumTol * 1.5;
+        for (let pass = 0; pass < 2; pass++) {
+          const updatesIdx = [];
+          const updatesLab = [];
+          for (let y = 1; y < H - 1; y++) {
+            const row = y * W;
+            for (let x = 1; x < W - 1; x++) {
+              const i = row + x;
+              if (labels[i] !== 0 || !mask[i]) continue;
+              const nbs = [labels[i - 1], labels[i + 1], labels[i - W], labels[i + W]];
+              let bestLab = 0;
+              let bestDist = Infinity;
+              for (let k = 0; k < 4; k++) {
+                const l = nbs[k];
+                if (l <= 0) continue;
+                const reg = regions[l - 1];
+                const dy = Math.abs(Y[i] - reg.meanY);
+                const dc = Math.hypot(cr[i] - reg.meanCr, cg[i] - reg.meanCg) * 260;
+                const d = dy + dc;
+                if (d < bestDist && dy < maxExpandLum) {
+                  bestDist = d;
+                  bestLab = l;
+                }
+              }
+              if (bestLab > 0) {
+                updatesIdx.push(i);
+                updatesLab.push(bestLab);
+              }
+            }
+          }
+          for (let u = 0; u < updatesIdx.length; u++) {
+            const idx = updatesIdx[u];
+            const lab = updatesLab[u];
+            labels[idx] = lab;
+            const reg = regions[lab - 1];
+            reg.area++;
+            reg.sumY += Y[idx];
+            reg.sumCr += cr[idx];
+            reg.sumCg += cg[idx];
+          }
+        }
+
+        // Update means & collect exact boundary pixels for every region
+        for (let r = 0; r < regions.length; r++) {
+          const reg = regions[r];
+          reg.meanY = reg.sumY / reg.area;
+          reg.meanCr = reg.sumCr / reg.area;
+          reg.meanCg = reg.sumCg / reg.area;
+        }
+
+        for (let y = 1; y < H - 1; y++) {
+          const row = y * W;
+          for (let x = 1; x < W - 1; x++) {
+            const i = row + x;
+            const lab = labels[i];
+            if (lab <= 0) continue;
+            const reg = regions[lab - 1];
+            if (x < reg.minX) reg.minX = x;
+            if (x > reg.maxX) reg.maxX = x;
+            if (y < reg.minY) reg.minY = y;
+            if (y > reg.maxY) reg.maxY = y;
+
+            const isEdgePx = (
+              labels[i - 1] !== lab ||
+              labels[i + 1] !== lab ||
+              labels[i - W] !== lab ||
+              labels[i + W] !== lab
+            );
+            if (isEdgePx) {
+              reg.borderPts.push([x, y]);
+              if (x <= 2 || x >= W - 3 || y <= 2 || y >= H - 3) {
+                reg.frameTouchCount++;
+              }
+            }
+          }
+        }
+
+        return regions;
+      }
+
+      /* ============================================================================
+         STAGE 3: FACE GEOMETRY & 3D CUBE VERIFICATION (REJECTS 2D SQUARES)
+         ============================================================================ */
+      function detectCubes(rgba, W, H, params) {
+        const N = W * H;
+
+        // 1. Preprocessing
+        preprocess(rgba, W, H, materialFilter);
+
+        // 2. Noise-tolerant region growing
+        const regions = segmentRegions(W, H, params);
+
+        // 3A. Filter candidate quadrilateral cube faces
+        const minBlockArea = (params.minSizePct / 100) * N;
+        const minFaceArea = Math.max(24, minBlockArea * 0.16);
+        const maxFaceArea = 0.38 * N;
+
+        const faces = [];
+        const labelToFaceIdx = new Int32Array(regions.length + 1);
+        labelToFaceIdx.fill(-1);
+
+        for (let r = 0; r < regions.length; r++) {
+          const reg = regions[r];
+          if (reg.area < minFaceArea || reg.area > maxFaceArea) continue;
+          if (reg.borderPts.length < 10) continue;
+
+          // Reject background regions that heavily hug the image frame
+          const frameTouchRatio = reg.frameTouchCount / reg.borderPts.length;
+          if (frameTouchRatio > 0.24) continue;
+          if ((reg.maxX - reg.minX) > W * 0.86 || (reg.maxY - reg.minY) > H * 0.86) continue;
+
+          const hull = convexHull(reg.borderPts);
+          if (hull.length < 4) continue;
+
+          const hullArea = polyArea(hull);
+          if (hullArea < minFaceArea) continue;
+
+          const solidity = Math.min(1, reg.area / hullArea);
+          if (solidity < 0.72) continue;
+
+          const quad = toQuad(hull);
+          const quadArea = polyArea(quad);
+          const quadRatio = quadArea / hullArea;
+          if (quadRatio < 0.80) continue;
+
+          // Allow foreshortened top/side faces up to 4.5 aspect ratio on mobile cameras
+          const aspect = minBoundingAspectRatio(hull);
+          if (aspect > 4.5) continue;
+
+          const paraScore = evaluateParallelogram(quad);
+          if (paraScore <= 0) continue;
+
+          const fIdx = faces.length;
+          labelToFaceIdx[reg.label] = fIdx;
+          faces.push({
+            idx: fIdx,
+            label: reg.label,
+            area: reg.area,
+            hull,
+            quad,
+            hullArea,
+            solidity,
+            quadRatio,
+            aspect,
+            paraScore,
+            meanY: reg.meanY,
+            meanCr: reg.meanCr,
+            meanCg: reg.meanCg,
+            borderPts: reg.borderPts,
+            minX: reg.minX, maxX: reg.maxX, minY: reg.minY, maxY: reg.maxY,
+          });
+        }
+
+        // 3B. Build true pixel-level boundary adjacency graph between candidate faces
+        const { labels } = buf;
+        const contactRadius = Math.max(2, Math.round(W / 80)); // 2-4 px neighborhood
+        const pairMap = new Map(); // key "i_j" (i < j) -> { i, j, pts: [] }
+
+        for (let fi = 0; fi < faces.length; fi++) {
+          const f = faces[fi];
+          const bpts = f.borderPts;
+          for (let p = 0; p < bpts.length; p++) {
+            const bx = bpts[p][0];
+            const by = bpts[p][1];
+
+            // Scan neighborhood around boundary pixel for another valid candidate face
+            const y0 = Math.max(1, by - contactRadius);
+            const y1 = Math.min(H - 2, by + contactRadius);
+            const x0 = Math.max(1, bx - contactRadius);
+            const x1 = Math.min(W - 2, bx + contactRadius);
+
+            let touchedOther = -1;
+            for (let ny = y0; ny <= y1 && touchedOther < 0; ny++) {
+              const nrow = ny * W;
+              for (let nx = x0; nx <= x1; nx++) {
+                const nLab = labels[nrow + nx];
+                if (nLab <= 0 || nLab === f.label) continue;
+                const otherIdx = labelToFaceIdx[nLab];
+                if (otherIdx > fi) {
+                  touchedOther = otherIdx;
+                  break;
+                }
+              }
+            }
+
+            if (touchedOther > fi) {
+              const key = `${fi}_${touchedOther}`;
+              let entry = pairMap.get(key);
+              if (!entry) {
+                entry = { i: fi, j: touchedOther, pts: [] };
+                pairMap.set(key, entry);
+              }
+              entry.pts.push([bx, by]);
+            }
+          }
+        }
+
+        // Validate adjacency edges: meaningful shared crease length + size ratio + optional material consistency
+        const adj = Array.from({ length: faces.length }, () => new Map());
+        const sameColorTol = 0.088; // Generous enough for warm light + cool shadow on brown cardboard
+
+        for (const edge of pairMap.values()) {
+          const fA = faces[edge.i];
+          const fB = faces[edge.j];
+
+          const minCharSide = Math.sqrt(Math.min(fA.area, fB.area));
+          const seg = extractSegmentEndpoints(edge.pts);
+          if (!seg) continue;
+
+          // Faces must touch along a substantial physical crease, not a stray 1-pixel corner
+          const minContactPts = Math.max(4, minCharSide * 0.22);
+          const minCreaseLen = Math.max(5, minCharSide * 0.34);
+          if (edge.pts.length < minContactPts || seg.len < minCreaseLen) continue;
+
+          // Prevent pairing a huge wall with a tiny sticker
+          const areaRatio = Math.max(fA.area, fB.area) / Math.min(fA.area, fB.area);
+          if (areaRatio > 7.5) continue;
+
+          // Optional material consistency check (keeps brown cardboard faces together, rejects adjacent colored objects)
+          const chrDist = Math.hypot(fA.meanCr - fB.meanCr, fA.meanCg - fB.meanCg);
+          if (params.sameColor && chrDist > sameColorTol) continue;
+
+          const lumDiff = Math.abs(fA.meanY - fB.meanY);
+          const edgeInfo = {
+            i: edge.i,
+            j: edge.j,
+            seg,
+            contactCount: edge.pts.length,
+            lumDiff,
+            chrDist,
+            creaseStrength: Math.min(1, seg.len / Math.max(1, minCharSide * 0.9)),
+          };
+
+          adj[edge.i].set(edge.j, edgeInfo);
+          adj[edge.j].set(edge.i, edgeInfo);
+        }
+
+        // 3C. Extract 3D Cube Candidates & Rejected 2D Shapes
+        const usedFace = new Uint8Array(faces.length);
+        const cubes = [];
+        const rejected2D = [];
+
+        /**
+         * Evaluates a group of 2 or 3 candidate faces as a 3D cube/block.
+         */
+        function evaluateGroup(faceIndices, isYClique) {
+          const groupFaces = faceIndices.map((idx) => faces[idx]);
+          const totalArea = groupFaces.reduce((s, f) => s + f.area, 0);
+          if (totalArea < minBlockArea) return null;
+
+          // Gather internal shared crease edges
+          const internalEdges = [];
+          for (let a = 0; a < faceIndices.length; a++) {
+            for (let b = a + 1; b < faceIndices.length; b++) {
+              const e = adj[faceIndices[a]].get(faceIndices[b]);
+              if (e) internalEdges.push(e);
+            }
+          }
+          if (internalEdges.length === 0) return null;
+
+          // 3D Shading Contrast Check: adjacent angled faces of a real 3D cube catch light differently
+          const maxLumDiff = Math.max(...internalEdges.map((e) => e.lumDiff));
+          const avgLumDiff = internalEdges.reduce((s, e) => s + e.lumDiff, 0) / internalEdges.length;
+          if (maxLumDiff < params.minShadeDiff) {
+            return { rejectedFlat: true, reason: 'Flat lighting' };
+          }
+
+          // Compute combined outer silhouette hull
+          const outerHull = convexHull(groupFaces.flatMap((f) => f.quad));
+          const outerArea = polyArea(outerHull);
+          if (outerArea < 1) return null;
+
+          // Compactness check: cube faces pack tightly into their outer convex hull (hexagon or pentagon/quad)
+          const groupSolidity = Math.min(1, totalArea / outerArea);
+          if (groupSolidity < 0.70) return null;
+
+          // Overall 3D block silhouette shouldn't be an ultra-long skinny ribbon
+          const outerAspect = minBoundingAspectRatio(outerHull);
+          if (outerAspect > 2.8) return null;
+
+          // Compute Y-junction interior vertex if 3 faces mutually meet
+          let yJunction = null;
+          let junctionBonus = 0;
+          if (isYClique && internalEdges.length === 3) {
+            // Find the 3 closest endpoints among the 3 shared creases (they meet at the cube's front corner!)
+            const segs = internalEdges.map((e) => [e.seg.a, e.seg.b]);
+            let bestTriDist = Infinity;
+            let bestPt = null;
+            for (let i0 = 0; i0 < 2; i0++) {
+              for (let i1 = 0; i1 < 2; i1++) {
+                for (let i2 = 0; i2 < 2; i2++) {
+                  const p0 = segs[0][i0], p1 = segs[1][i1], p2 = segs[2][i2];
+                  const d = Math.hypot(p0[0] - p1[0], p0[1] - p1[1]) +
+                            Math.hypot(p1[0] - p2[0], p1[1] - p2[1]) +
+                            Math.hypot(p2[0] - p0[0], p2[1] - p0[1]);
+                  if (d < bestTriDist) {
+                    bestTriDist = d;
+                    bestPt = [(p0[0] + p1[0] + p2[0]) / 3, (p0[1] + p1[1] + p2[1]) / 3];
+                  }
+                }
+              }
+            }
+            const cubeDiag = Math.sqrt(outerArea);
+            if (bestPt && bestTriDist < cubeDiag * 0.95) {
+              yJunction = [bestPt[0] / W, bestPt[1] / H];
+              junctionBonus = 0.10;
+            }
+          }
+
+          // Silhouette corner bonus (3-face cube outer hull typically has 5-6 corners)
+          const cornerCount = countSignificantCorners(outerHull);
+          const silhouetteBonus = (cornerCount >= 4 && cornerCount <= 7) ? 0.05 : 0.0;
+
+          // Weighted confidence score
+          const avgQuad = groupFaces.reduce((s, f) => s + Math.min(1, Math.max(0, (f.quadRatio - 0.78) / 0.20)), 0) / groupFaces.length;
+          const avgPara = groupFaces.reduce((s, f) => s + f.paraScore, 0) / groupFaces.length;
+          const avgCrease = internalEdges.reduce((s, e) => s + e.creaseStrength, 0) / internalEdges.length;
+          const shadeScore = Math.min(1, Math.max(0, (avgLumDiff - params.minShadeDiff * 0.4) / 30));
+          const compactScore = Math.min(1, Math.max(0, (groupSolidity - 0.68) / 0.28));
+          const faceCountBonus = isYClique ? 0.18 : (groupFaces.length === 3 ? 0.14 : 0.08);
+
+          const conf = Math.min(0.99,
+            0.22 * avgQuad +
+            0.12 * avgPara +
+            0.16 * avgCrease +
+            0.16 * shadeScore +
+            0.10 * compactScore +
+            faceCountBonus +
+            junctionBonus +
+            silhouetteBonus
+          );
+
+          if (conf < params.minConf) return null;
+
+          let minX = W, maxX = 0, minY = H, maxY = 0;
+          for (let i = 0; i < outerHull.length; i++) {
+            const p = outerHull[i];
+            if (p[0] < minX) minX = p[0];
+            if (p[0] > maxX) maxX = p[0];
+            if (p[1] < minY) minY = p[1];
+            if (p[1] > maxY) maxY = p[1];
+          }
+
+          return {
+            conf,
+            faceCount: groupFaces.length,
+            is3D: true,
+            isYClique,
+            areaNorm: totalArea / N,
+            cx: (minX + maxX) * 0.5 / W,
+            cy: (minY + maxY) * 0.5 / H,
+            hull: outerHull.map((p) => [p[0] / W, p[1] / H]),
+            faces: groupFaces.map((f) => ({
+              quad: f.quad.map((p) => [p[0] / W, p[1] / H]),
+              meanY: f.meanY,
+            })),
+            creases: internalEdges.map((e) => [
+              [e.seg.a[0] / W, e.seg.a[1] / H],
+              [e.seg.b[0] / W, e.seg.b[1] / H],
+            ]),
+            yJunction,
+          };
+        }
+
+        // Priority 1: Find 3-face mutually touching cliques (classic 3D cube Y-junction!)
+        const candidateCliques = [];
+        for (let i = 0; i < faces.length; i++) {
+          for (const j of adj[i].keys()) {
+            if (j <= i) continue;
+            for (const k of adj[j].keys()) {
+              if (k <= j) continue;
+              if (adj[i].has(k)) {
+                const score = (adj[i].get(j).lumDiff + adj[j].get(k).lumDiff + adj[i].get(k).lumDiff) +
+                              (faces[i].area + faces[j].area + faces[k].area) * 0.02;
+                candidateCliques.push({ ids: [i, j, k], score });
+              }
+            }
+          }
+        }
+        candidateCliques.sort((a, b) => b.score - a.score);
+
+        for (const cl of candidateCliques) {
+          const [i, j, k] = cl.ids;
+          if (usedFace[i] || usedFace[j] || usedFace[k]) continue;
+          const res = evaluateGroup([i, j, k], true);
+          if (res && !res.rejectedFlat) {
+            cubes.push(res);
+            usedFace[i] = usedFace[j] = usedFace[k] = 1;
+          }
+        }
+
+        // Priority 2: Connected components among remaining faces (2-face or 3-face chain)
+        const visited = new Uint8Array(faces.length);
+        for (let i = 0; i < faces.length; i++) {
+          if (usedFace[i] || visited[i]) continue;
+          const comp = [];
+          const stack = [i];
+          visited[i] = 1;
+          while (stack.length > 0) {
+            const cur = stack.pop();
+            comp.push(cur);
+            for (const nb of adj[cur].keys()) {
+              if (!usedFace[nb] && !visited[nb]) {
+                visited[nb] = 1;
+                stack.push(nb);
+              }
+            }
+          }
+
+          if (comp.length === 2 || comp.length === 3) {
+            const res = evaluateGroup(comp, false);
+            if (res && !res.rejectedFlat) {
+              cubes.push(res);
+              comp.forEach((id) => { usedFace[id] = 1; });
+            } else if (res && res.rejectedFlat) {
+              // Two touching faces with zero shading difference => likely flat 2D divided surface
+              comp.forEach((id) => {
+                const f = faces[id];
+                if (f.area >= minBlockArea * 0.45) {
+                  rejected2D.push({
+                    quad: f.quad.map((p) => [p[0] / W, p[1] / H]),
+                    reason: '2D flat shade',
+                  });
+                }
+              });
+            }
+          } else if (comp.length === 1) {
+            const f = faces[comp[0]];
+            if (f.area >= minBlockArea * 0.5) {
+              if (params.strict3D) {
+                rejected2D.push({
+                  quad: f.quad.map((p) => [p[0] / W, p[1] / H]),
+                  reason: '2D ignored',
+                });
+              } else {
+                // Single-face mode only when Strict 3D Filter is explicitly turned OFF
+                const singleConf = Math.min(0.85, 0.48 * f.quadRatio + 0.30 * f.solidity + 0.15 * f.paraScore);
+                if (singleConf >= params.minConf && f.area >= minBlockArea) {
+                  cubes.push({
+                    conf: singleConf,
+                    faceCount: 1,
+                    is3D: false,
+                    isYClique: false,
+                    areaNorm: f.area / N,
+                    cx: (f.minX + f.maxX) * 0.5 / W,
+                    cy: (f.minY + f.maxY) * 0.5 / H,
+                    hull: f.quad.map((p) => [p[0] / W, p[1] / H]),
+                    faces: [{ quad: f.quad.map((p) => [p[0] / W, p[1] / H]), meanY: f.meanY }],
+                    creases: [],
+                    yJunction: null,
+                  });
+                }
+              }
+            }
+          }
+          // Note: components with >= 4 faces without a Y-clique are typically tiled grids / clutter and are ignored.
+        }
+
+        return { cubes, rejected2D, faces, regions };
+      }
+
+      /* ============================================================================
+         STAGE 4: TEMPORAL TRACKER WITH EMA VERTEX SMOOTHING
+         ============================================================================ */
+      function smoothPolygon(prevPoly, nextPoly, alpha = 0.42) {
+        if (!prevPoly || prevPoly.length === 0) return nextPoly;
+        // Blend each new vertex toward the closest previous vertex if within a small snap radius
+        return nextPoly.map((np) => {
+          let best = null;
+          let bestD = 0.075;
+          for (let i = 0; i < prevPoly.length; i++) {
+            const pp = prevPoly[i];
+            const d = Math.hypot(np[0] - pp[0], np[1] - pp[1]);
+            if (d < bestD) {
+              bestD = d;
+              best = pp;
+            }
+          }
+          if (!best) return np;
+          return [
+            best[0] + (np[0] - best[0]) * alpha,
+            best[1] + (np[1] - best[1]) * alpha,
+          ];
+        });
+      }
+
+      function updateTracks(detectedCubes, instantMode) {
+        if (instantMode) {
+          // For frozen snapshots, demo scenes, or uploaded photos: show immediately with no lag
+          tracks = detectedCubes.map((c) => ({
+            cube: c,
+            hits: 2,
+            miss: 0,
+            seen: true,
+          }));
+          return tracks;
+        }
+
+        for (let i = 0; i < tracks.length; i++) tracks[i].seen = false;
+
+        for (let ci = 0; ci < detectedCubes.length; ci++) {
+          const c = detectedCubes[ci];
+          let bestTrack = null;
+          let bestDist = 0.16;
+
+          for (let ti = 0; ti < tracks.length; ti++) {
+            const t = tracks[ti];
+            if (t.seen) continue;
+            const dist = Math.hypot(t.cube.cx - c.cx, t.cube.cy - c.cy);
+            const areaRatio = Math.max(t.cube.areaNorm, c.areaNorm) / Math.max(1e-5, Math.min(t.cube.areaNorm, c.areaNorm));
+            if (dist < bestDist && areaRatio < 2.6) {
+              bestDist = dist;
+              bestTrack = t;
+            }
+          }
+
+          if (bestTrack) {
+            const prev = bestTrack.cube;
+            const alpha = 0.40;
+            const smoothedHull = smoothPolygon(prev.hull, c.hull, alpha);
+            const smoothedY = (prev.yJunction && c.yJunction)
+              ? [
+                  prev.yJunction[0] + (c.yJunction[0] - prev.yJunction[0]) * alpha,
+                  prev.yJunction[1] + (c.yJunction[1] - prev.yJunction[1]) * alpha,
+                ]
+              : c.yJunction;
+
+            bestTrack.cube = {
+              ...c,
+              conf: prev.conf * 0.65 + c.conf * 0.35,
+              cx: prev.cx + (c.cx - prev.cx) * alpha,
+              cy: prev.cy + (c.cy - prev.cy) * alpha,
+              hull: smoothedHull,
+              yJunction: smoothedY,
+            };
+            bestTrack.hits++;
+            bestTrack.miss = 0;
+            bestTrack.seen = true;
+          } else {
+            tracks.push({
+              cube: c,
+              hits: 1,
+              miss: 0,
+              seen: true,
+            });
+          }
+        }
+
+        for (let i = 0; i < tracks.length; i++) {
+          if (!tracks[i].seen) tracks[i].miss++;
+        }
+
+        // Hold up to 5 missed frames to bridge brief mobile camera focus/motion dropouts
+        tracks = tracks.filter((t) => t.miss <= 5);
+        return tracks.filter((t) => t.hits >= 2);
+      }
+
+      /* ============================================================================
+         TAP-TO-CALIBRATE MATERIAL SAMPLING (7x7 PATCH)
+         ============================================================================ */
+      function calibrateFromCanvasPoint(clientX, clientY) {
+        if (!activeSource || buf.W === 0 || buf.H === 0) {
+          showToast('Start the camera or load an image before calibrating material.', 'warn');
+          return;
+        }
+        const rect = viewCanvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+
+        const normX = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+        const normY = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+        const px = Math.round(normX * (buf.W - 1));
+        const py = Math.round(normY * (buf.H - 1));
+
+        // Sample 7x7 patch around tapped point on the blurred frame
+        const rad = 3;
+        const crs = [], cgs = [], sats = [];
+        let sumR = 0, sumG = 0, sumB = 0, cnt = 0;
+
+        for (let dy = -rad; dy <= rad; dy++) {
+          const y = py + dy;
+          if (y < 0 || y >= buf.H) continue;
+          for (let dx = -rad; dx <= rad; dx++) {
+            const x = px + dx;
+            if (x < 0 || x >= buf.W) continue;
+            const i = y * buf.W + x;
+            crs.push(buf.cr[i]);
+            cgs.push(buf.cg[i]);
+            sats.push(buf.sat[i]);
+            sumR += buf.blurR[i];
+            sumG += buf.blurG[i];
+            sumB += buf.blurB[i];
+            cnt++;
+          }
+        }
+
+        if (cnt === 0) return;
+
+        const meanCr = crs.reduce((a, b) => a + b, 0) / cnt;
+        const meanCg = cgs.reduce((a, b) => a + b, 0) / cnt;
+        const meanSat = sats.reduce((a, b) => a + b, 0) / cnt;
+
+        // Compute patch chromaticity spread to auto-size tolerance for grainy cardboard
+        let varSum = 0;
+        for (let k = 0; k < cnt; k++) {
+          const dr = crs[k] - meanCr;
+          const dg = cgs[k] - meanCg;
+          varSum += dr * dr + dg * dg;
+        }
+        const stdChr = Math.sqrt(varSum / cnt);
+        const tol = Math.min(0.095, Math.max(0.052, 0.048 + stdChr * 2.4));
+
+        materialFilter = {
+          cr: meanCr,
+          cg: meanCg,
+          sat: meanSat,
+          tol,
+          r: Math.round(sumR / cnt),
+          g: Math.round(sumG / cnt),
+          b: Math.round(sumB / cnt),
+          label: 'Filtering for tapped material',
+        };
+
+        lastTapMarker = { xNorm: normX, yNorm: normY, time: performance.now() };
+        setCalibrationTapMode(false);
+        updateMaterialUI();
+        tracks = [];
+        isStaticDirty = true;
+        showToast('Material calibrated! Lit and shadowed faces of this material will now be isolated.', 'success');
+      }
+
+      /* ============================================================================
+         VISUALIZATION & DEBUG RENDERING
+         ============================================================================ */
+      function tracePoly(ctx, pts, VW, VH) {
+        ctx.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const x = pts[i][0] * VW;
+          const y = pts[i][1] * VH;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+      }
+
+      function renderDebugView(mode, W, H, VW, VH, result) {
+        const N = W * H;
+        const img = dctx.createImageData(W, H);
+        const out = img.data;
+
+        if (mode === 'edge') {
+          const edgeThr = +$('edgeThr').value;
+          for (let i = 0; i < N; i++) {
+            const g = buf.grad[i];
+            const isWall = g > edgeThr;
+            const v = Math.min(255, Math.round(g * 3.2));
+            out[i * 4] = isWall ? 52 : Math.round(v * 0.45);
+            out[i * 4 + 1] = isWall ? 245 : Math.round(v * 0.75);
+            out[i * 4 + 2] = isWall ? 185 : Math.round(v * 0.95);
+            out[i * 4 + 3] = 255;
+          }
+        } else if (mode === 'mask') {
+          for (let i = 0; i < N; i++) {
+            const keep = buf.mask[i];
+            if (keep) {
+              out[i * 4] = Math.round(buf.blurR[i]);
+              out[i * 4 + 1] = Math.round(buf.blurG[i]);
+              out[i * 4 + 2] = Math.round(buf.blurB[i]);
+            } else {
+              out[i * 4] = Math.round(buf.blurR[i] * 0.16);
+              out[i * 4 + 1] = Math.round(buf.blurG[i] * 0.16);
+              out[i * 4 + 2] = Math.round(buf.blurB[i] * 0.22);
+            }
+            out[i * 4 + 3] = 255;
+          }
+        } else if (mode === 'seg') {
+          // Assign distinct deterministic vivid hues per segmented region
+          for (let i = 0; i < N; i++) {
+            const lab = buf.labels[i];
+            if (lab <= 0) {
+              out[i * 4] = 15;
+              out[i * 4 + 1] = 20;
+              out[i * 4 + 2] = 28;
+            } else {
+              const hue = (lab * 137.508) % 360;
+              const rgb = hslToRgb(hue / 360, 0.62, 0.48);
+              out[i * 4] = rgb[0];
+              out[i * 4 + 1] = rgb[1];
+              out[i * 4 + 2] = rgb[2];
+            }
+            out[i * 4 + 3] = 255;
+          }
+        }
+
+        dctx.putImageData(img, 0, 0);
+        vctx.imageSmoothingEnabled = mode !== 'seg';
+        vctx.drawImage(debugCanvas, 0, 0, VW, VH);
+        vctx.imageSmoothingEnabled = true;
+
+        // In Segmented Faces debug mode, outline every candidate quad face in crisp white
+        if (mode === 'seg' && result && result.faces) {
+          vctx.save();
+          vctx.lineWidth = 1.8;
+          vctx.strokeStyle = 'rgba(255,255,255,0.85)';
+          for (const f of result.faces) {
+            tracePoly(vctx, f.quad.map((p) => [p[0] / W, p[1] / H]), VW, VH);
+            vctx.stroke();
+          }
+          vctx.restore();
+        }
+      }
+
+      function hslToRgb(h, s, l) {
+        const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+        const p = 2 * l - q;
+        const hue2rgb = (t) => {
+          if (t < 0) t += 1;
+          if (t > 1) t -= 1;
+          if (t < 1 / 6) return p + (q - p) * 6 * t;
+          if (t < 1 / 2) return q;
+          if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+          return p;
+        };
+        return [
+          Math.round(hue2rgb(h + 1 / 3) * 255),
+          Math.round(hue2rgb(h) * 255),
+          Math.round(hue2rgb(h - 1 / 3) * 255),
+        ];
+      }
+
+      function drawOverlays(shownTracks, rejected2D, VW, VH) {
+        // 1. Optional faint dashed red outlines on rejected 2D squares/rectangles
+        if ($('show2D').checked && rejected2D.length > 0) {
+          vctx.save();
+          vctx.setLineDash([7, 5]);
+          vctx.lineWidth = 2;
+          vctx.strokeStyle = 'rgba(248, 113, 113, 0.80)';
+          vctx.fillStyle = 'rgba(248, 113, 113, 0.08)';
+          vctx.font = '600 12px Inter, system-ui, sans-serif';
+
+          for (const r of rejected2D) {
+            tracePoly(vctx, r.quad, VW, VH);
+            vctx.fill();
+            vctx.stroke();
+
+            const minX = Math.min(...r.quad.map((p) => p[0])) * VW;
+            const minY = Math.min(...r.quad.map((p) => p[1])) * VH;
+            const tag = r.reason || '2D ignored';
+            const tw = vctx.measureText(tag).width + 12;
+            const ly = minY > 24 ? minY - 22 : minY + 4;
+
+            vctx.setLineDash([]);
+            vctx.fillStyle = 'rgba(127, 29, 29, 0.82)';
+            roundRectFill(vctx, minX, ly, tw, 19, 5);
+            vctx.fillStyle = '#fecaca';
+            vctx.fillText(tag, minX + 6, ly + 13);
+            vctx.setLineDash([7, 5]);
+            vctx.fillStyle = 'rgba(248, 113, 113, 0.08)';
+          }
+          vctx.restore();
+        }
+
+        // 2. Detected 3D Cubes / Blocks
+        const faceTints = [
+          'rgba(16, 185, 129, 0.24)',
+          'rgba(45, 212, 191, 0.20)',
+          'rgba(56, 189, 248, 0.18)',
+        ];
+
+        for (const t of shownTracks) {
+          const c = t.cube;
+          vctx.save();
+          vctx.globalAlpha = t.miss > 0 ? 0.5 : 1.0;
+          vctx.lineJoin = 'round';
+          vctx.lineCap = 'round';
+
+          // Subtle distinct translucent tint per detected face
+          c.faces.forEach((face, idx) => {
+            tracePoly(vctx, face.quad, VW, VH);
+            vctx.fillStyle = faceTints[idx % faceTints.length];
+            vctx.fill();
+            vctx.lineWidth = 1.4;
+            vctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
+            vctx.stroke();
+          });
+
+          // Vibrant outer 3D hull with dark halo for mobile sunlight readability
+          tracePoly(vctx, c.hull, VW, VH);
+          vctx.lineWidth = 6;
+          vctx.strokeStyle = 'rgba(2, 6, 23, 0.82)';
+          vctx.stroke();
+          vctx.lineWidth = 3;
+          vctx.strokeStyle = c.is3D ? '#10b981' : '#38bdf8';
+          vctx.stroke();
+
+          // Bright highlight on shared 3D ridge / crease segments
+          if (c.creases && c.creases.length > 0) {
+            vctx.lineWidth = 5;
+            vctx.strokeStyle = 'rgba(2, 6, 23, 0.6)';
+            for (const seg of c.creases) {
+              vctx.beginPath();
+              vctx.moveTo(seg[0][0] * VW, seg[0][1] * VH);
+              vctx.lineTo(seg[1][0] * VW, seg[1][1] * VH);
+              vctx.stroke();
+            }
+            vctx.lineWidth = 2.6;
+            vctx.strokeStyle = '#5eead4';
+            for (const seg of c.creases) {
+              vctx.beginPath();
+              vctx.moveTo(seg[0][0] * VW, seg[0][1] * VH);
+              vctx.lineTo(seg[1][0] * VW, seg[1][1] * VH);
+              vctx.stroke();
+            }
+          }
+
+          // Glowing Y-junction interior 3D corner vertex
+          if (c.yJunction) {
+            const jx = c.yJunction[0] * VW;
+            const jy = c.yJunction[1] * VH;
+            vctx.beginPath();
+            vctx.arc(jx, jy, 6.5, 0, Math.PI * 2);
+            vctx.fillStyle = 'rgba(94, 234, 212, 0.45)';
+            vctx.fill();
+            vctx.beginPath();
+            vctx.arc(jx, jy, 3.6, 0, Math.PI * 2);
+            vctx.fillStyle = '#fef08a';
+            vctx.fill();
+          }
+
+          // Crisp pill label
+          const prefix = c.is3D ? '3D Cube' : 'Flat Block';
+          const faceText = `${c.faceCount} ${c.faceCount === 1 ? 'face' : 'faces'}`;
+          const label = `${prefix} (${faceText}) ${Math.round(c.conf * 100)}%`;
+
+          vctx.font = '700 14px Inter, system-ui, sans-serif';
+          const tw = vctx.measureText(label).width + 18;
+          const minX = Math.min(...c.hull.map((p) => p[0])) * VW;
+          const minY = Math.min(...c.hull.map((p) => p[1])) * VH;
+          const maxY = Math.max(...c.hull.map((p) => p[1])) * VH;
+          const lx = Math.max(6, Math.min(VW - tw - 6, minX));
+          const ly = minY > 34 ? minY - 30 : Math.min(VH - 30, maxY + 6);
+
+          vctx.fillStyle = c.is3D ? '#10b981' : '#38bdf8';
+          roundRectFill(vctx, lx, ly, tw, 24, 7);
+          vctx.fillStyle = '#022c22';
+          vctx.fillText(label, lx + 9, ly + 16.5);
+
+          vctx.restore();
+        }
+
+        // 3. Brief visual crosshair feedback right after tapping to calibrate
+        if (lastTapMarker) {
+          const age = performance.now() - lastTapMarker.time;
+          if (age < 1500) {
+            const progress = age / 1500;
+            const tx = lastTapMarker.xNorm * VW;
+            const ty = lastTapMarker.yNorm * VH;
+            vctx.save();
+            vctx.globalAlpha = 1 - progress;
+            vctx.strokeStyle = '#fbbf24';
+            vctx.lineWidth = 2.5;
+            vctx.beginPath();
+            vctx.arc(tx, ty, 10 + progress * 24, 0, Math.PI * 2);
+            vctx.stroke();
+            vctx.beginPath();
+            vctx.moveTo(tx - 10, ty); vctx.lineTo(tx + 10, ty);
+            vctx.moveTo(tx, ty - 10); vctx.lineTo(tx, ty + 10);
+            vctx.stroke();
+            vctx.restore();
+          } else {
+            lastTapMarker = null;
+          }
+        }
+      }
+
+      function roundRectFill(ctx, x, y, w, h, r) {
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + w, y, x + w, y + h, r);
+        ctx.arcTo(x + w, y + h, x, y + h, r);
+        ctx.arcTo(x, y + h, x, y, r);
+        ctx.arcTo(x, y, x + w, y, r);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      /* ============================================================================
+         REALISTIC CARDBOARD DEMO SCENE GENERATOR
+         (Textured 3D cardboard cube + flat 2D cardboard square + flat 2D white square)
+         ============================================================================ */
+      function buildRealisticCardboardDemo() {
+        const c = document.createElement('canvas');
+        c.width = 720;
+        c.height = 500;
+        const g = c.getContext('2d');
+
+        // 1. Matte cool-slate workshop table surface with subtle overhead light gradient
+        const deskGrad = g.createRadialGradient(290, 180, 40, 360, 260, 520);
+        deskGrad.addColorStop(0, '#46505e');
+        deskGrad.addColorStop(0.6, '#323a46');
+        deskGrad.addColorStop(1, '#232933');
+        g.fillStyle = deskGrad;
+        g.fillRect(0, 0, 720, 500);
+
+        // Subtle matte desk noise
+        for (let i = 0; i < 4500; i++) {
+          const x = Math.random() * 720;
+          const y = Math.random() * 500;
+          g.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.035)';
+          g.fillRect(x, y, 2, 2);
+        }
+
+        // Helper to draw a textured cardboard face with subtle grain & corrugation lines
+        function drawCardboardFace(pts, cStart, cEnd, grainAlpha) {
+          g.save();
+          g.beginPath();
+          pts.forEach((p, idx) => (idx ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1])));
+          g.closePath();
+          g.clip();
+
+          const xs = pts.map((p) => p[0]);
+          const ys = pts.map((p) => p[1]);
+          const minX = Math.min(...xs), maxX = Math.max(...xs);
+          const minY = Math.min(...ys), maxY = Math.max(...ys);
+
+          const fg = g.createLinearGradient(minX, minY, maxX, maxY);
+          fg.addColorStop(0, cStart);
+          fg.addColorStop(1, cEnd);
+          g.fillStyle = fg;
+          g.fillRect(minX - 2, minY - 2, maxX - minX + 4, maxY - minY + 4);
+
+          // Cardboard fiber grain speckles
+          const area = (maxX - minX) * (maxY - minY);
+          const specks = Math.min(1800, Math.round(area * 0.08));
+          for (let i = 0; i < specks; i++) {
+            const rx = minX + Math.random() * (maxX - minX);
+            const ry = minY + Math.random() * (maxY - minY);
+            g.fillStyle = Math.random() > 0.45
+              ? `rgba(70, 42, 18, ${grainAlpha})`
+              : `rgba(240, 215, 185, ${grainAlpha * 0.7})`;
+            g.fillRect(rx, ry, 1.5 + Math.random() * 2, 1.2);
+          }
+
+          // Subtle corrugation streaks
+          g.strokeStyle = `rgba(60, 35, 12, ${grainAlpha * 0.45})`;
+          g.lineWidth = 1;
+          for (let sy = minY; sy < maxY; sy += 7) {
+            g.beginPath();
+            g.moveTo(minX, sy);
+            g.lineTo(maxX, sy + 2);
+            g.stroke();
+          }
+          g.restore();
+        }
+
+        // 2. Soft drop shadow beneath the 3D cardboard cube
+        g.save();
+        g.beginPath();
+        g.moveTo(150, 352);
+        g.lineTo(270, 422);
+        g.lineTo(432, 366);
+        g.lineTo(400, 330);
+        g.lineTo(265, 340);
+        g.closePath();
+        g.fillStyle = 'rgba(5, 8, 14, 0.42)';
+        g.filter = 'blur(8px)';
+        g.fill();
+        g.restore();
+
+        // 3. Realistic 3D Cardboard Cube (left-center, 3 distinct shaded faces)
+        // Perspective-ish 3D cube vertices
+        const topFace   = [[276, 128], [392, 182], [272, 244], [156, 186]];
+        const leftFace  = [[156, 186], [272, 244], [270, 408], [160, 344]];
+        const rightFace = [[272, 244], [392, 182], [386, 340], [270, 408]];
+
+        drawCardboardFace(topFace,   '#d3ac80', '#c0986c', 0.14);
+        drawCardboardFace(leftFace,  '#ab8359', '#977049', 0.15);
+        drawCardboardFace(rightFace, '#7c5b3b', '#684a2e', 0.16);
+
+        // Subtle semi-translucent packing tape strip along top flap seam (proves noise tolerance!)
+        g.save();
+        g.beginPath();
+        g.moveTo(206, 152);
+        g.lineTo(222, 144);
+        g.lineTo(342, 202);
+        g.lineTo(324, 211);
+        g.closePath();
+        g.fillStyle = 'rgba(248, 232, 205, 0.16)';
+        g.fill();
+        g.strokeStyle = 'rgba(120, 82, 44, 0.22)';
+        g.lineWidth = 1;
+        g.stroke();
+        g.restore();
+
+        // Subtle realistic ridge highlight along top-front edges
+        g.save();
+        g.strokeStyle = 'rgba(245, 224, 195, 0.28)';
+        g.lineWidth = 1.5;
+        g.beginPath();
+        g.moveTo(156, 186);
+        g.lineTo(272, 244);
+        g.lineTo(392, 182);
+        g.stroke();
+        g.restore();
+
+        // 4. Flat 2D Cardboard-Colored Square (bottom-right, must be REJECTED!)
+        const flatCardboard = [[482, 286], [626, 294], [618, 424], [474, 416]];
+        g.save();
+        g.fillStyle = 'rgba(0,0,0,0.22)';
+        g.fillRect(479, 292, 146, 130);
+        g.restore();
+        drawCardboardFace(flatCardboard, '#b89066', '#b1885e', 0.14);
+
+        // 5. High-Contrast Flat 2D White/Black Square (top-right, fooled old detector, must be REJECTED!)
+        g.save();
+        g.translate(565, 146);
+        g.rotate(-0.08);
+        g.fillStyle = '#0f172a';
+        g.fillRect(-62, -56, 124, 112);
+        g.fillStyle = '#f1f5f9';
+        g.fillRect(-56, -50, 112, 100);
+        g.restore();
+
+        return c;
+      }
+
+      /* ============================================================================
+         MAIN PROCESSING & RENDER LOOP
+         ============================================================================ */
+      function getSourceDimensions(el) {
+        if (!el) return [0, 0];
+        if (el.videoWidth) return [el.videoWidth, el.videoHeight];
+        if (el.naturalWidth) return [el.naturalWidth, el.naturalHeight];
+        return [el.width || 0, el.height || 0];
+      }
+
+      function readParams() {
+        return {
+          W: +$('procWidth').value,
+          regTol: +$('regTol').value,
+          edgeThr: +$('edgeThr').value,
+          minShadeDiff: +$('shadeDiff').value,
+          minSizePct: +$('minSize').value,
+          minConf: +$('minConf').value / 100,
+          strict3D: $('strict3D').checked,
+          sameColor: $('sameColor').checked,
+        };
+      }
+
+      function loop() {
+        requestAnimationFrame(loop);
+
+        if (!activeSource) return;
+
+        const isLive = sourceKind === 'camera';
+        // For static/frozen images, only recompute when dirty or tap ripple is animating
+        if (!isLive && !isStaticDirty && !lastTapMarker) return;
+
+        const [sw, sh] = getSourceDimensions(activeSource);
+        if (!sw || !sh) return;
+
+        const params = readParams();
+        const W = params.W;
+        const H = Math.max(40, Math.round((W * sh) / sw));
+
+        // Display canvas resolution capped nicely for crisp mobile rendering
+        const VW = Math.min(900, Math.max(640, sw));
+        const VH = Math.round((VW * sh) / sw);
+
+        if (workCanvas.width !== W || workCanvas.height !== H) {
+          workCanvas.width = W;
+          workCanvas.height = H;
+          debugCanvas.width = W;
+          debugCanvas.height = H;
+        }
+        if (viewCanvas.width !== VW || viewCanvas.height !== VH) {
+          viewCanvas.width = VW;
+          viewCanvas.height = VH;
+        }
+
+        // Draw source onto downscaled work canvas
+        wctx.drawImage(activeSource, 0, 0, W, H);
+        const frameData = wctx.getImageData(0, 0, W, H).data;
+
+        // Run CV detection pipeline
+        const t0 = performance.now();
+        const result = detectCubes(frameData, W, H, params);
+        const detectMs = performance.now() - t0;
+
+        // Update temporal tracker (instant confirmation for static/frozen frames)
+        const shownTracks = updateTracks(result.cubes, !isLive);
+        lastRejected2D = result.rejected2D;
+
+        // Render chosen view mode
+        const mode = $('viewMode').value;
+        if (mode === 'cam') {
+          vctx.drawImage(activeSource, 0, 0, VW, VH);
+        } else {
+          renderDebugView(mode, W, H, VW, VH, result);
+        }
+
+        // Draw 3D cube & rejected 2D overlays
+        drawOverlays(shownTracks, lastRejected2D, VW, VH);
+
+        // Update FPS & stats UI
+        const now = performance.now();
+        const dt = Math.max(1, now - lastFrameTime);
+        smoothFps = isLive ? (smoothFps * 0.88 + (1000 / dt) * 0.12) : 0;
+        lastFrameTime = now;
+
+        const active3DCount = shownTracks.filter((t) => t.miss === 0 && t.cube.is3D).length;
+        const activeTotalCount = shownTracks.filter((t) => t.miss === 0).length;
+        $('statCubes').textContent = params.strict3D ? active3DCount : activeTotalCount;
+        $('stat2D').textContent = lastRejected2D.length;
+        $('statMs').textContent = `${detectMs.toFixed(1)} ms`;
+        $('statFps').textContent = isLive ? Math.round(smoothFps) : 'Static';
+        $('statRes').textContent = `${W}×${H}`;
+
+        if (!isLive) {
+          isStaticDirty = false;
+        }
+      }
+
+      /* ============================================================================
+         CAMERA, FREEZE, DEMO & FILE SOURCES
+         ============================================================================ */
+      function stopCameraStream() {
+        if (mediaStream) {
+          mediaStream.getTracks().forEach((tr) => tr.stop());
+          mediaStream = null;
+        }
+        if (videoEl) {
+          videoEl.srcObject = null;
+        }
+        $('flipBtn').disabled = true;
+        $('freezeBtn').disabled = true;
+        $('frozenBadge').classList.add('hidden');
+        $('freezeText').textContent = 'Freeze';
+        $('stopBtn').classList.add('hidden');
+      }
+
+      async function startCamera() {
+        stopCameraStream();
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          showToast('Camera API is unavailable in this browser context. Open over HTTPS or localhost, or use Load Photo / Cardboard Demo.', 'error');
+          return;
+        }
+
+        try {
+          setStatus('Starting camera…', 'bg-amber-400 animate-pulse');
+          mediaStream = await navigator.mediaDevices.getUserMedia({
+            audio: false,
+            video: {
+              facingMode: { ideal: facingMode },
+              width: { ideal: 640 },
+              height: { ideal: 480 },
+            },
+          });
+
+          if (!videoEl) {
+            videoEl = document.createElement('video');
+            videoEl.muted = true;
+            videoEl.playsInline = true;
+            videoEl.setAttribute('playsinline', '');
+          }
+          videoEl.srcObject = mediaStream;
+          await videoEl.play();
+
+          activeSource = videoEl;
+          sourceKind = 'camera';
+          tracks = [];
+          isStaticDirty = true;
+
+          $('flipBtn').disabled = false;
+          $('freezeBtn').disabled = false;
+          $('freezeText').textContent = 'Freeze';
+          $('frozenBadge').classList.add('hidden');
+          $('stopBtn').classList.remove('hidden');
+          setStatus(facingMode === 'environment' ? 'Live Rear Cam' : 'Live Front Cam', 'bg-emerald-400 animate-pulse');
+        } catch (err) {
+          console.error('Camera start failed:', err);
+          setStatus('Camera Blocked', 'bg-rose-500');
+          showToast(`Could not access camera (${err.name || 'Error'}). Allow camera permission or try Cardboard Demo / Load Photo.`, 'error');
+        }
+      }
+
+      function toggleFreeze() {
+        if (sourceKind === 'camera' && videoEl && videoEl.videoWidth > 0) {
+          // Capture crisp current frame to freezeCanvas
+          freezeCanvas.width = videoEl.videoWidth;
+          freezeCanvas.height = videoEl.videoHeight;
+          fctx.drawImage(videoEl, 0, 0);
+          activeSource = freezeCanvas;
+          sourceKind = 'frozen';
+          $('freezeText').textContent = 'Resume';
+          $('frozenBadge').classList.remove('hidden');
+          setStatus('Frozen Snapshot', 'bg-sky-400');
+          isStaticDirty = true;
+          showToast('Frame frozen! Adjust sliders or tap the cube to calibrate material.', 'info');
+        } else if (sourceKind === 'frozen' && mediaStream && videoEl) {
+          activeSource = videoEl;
+          sourceKind = 'camera';
+          tracks = [];
+          $('freezeText').textContent = 'Freeze';
+          $('frozenBadge').classList.add('hidden');
+          setStatus(facingMode === 'environment' ? 'Live Rear Cam' : 'Live Front Cam', 'bg-emerald-400 animate-pulse');
+        }
+      }
+
+      function loadDemoScene() {
+        stopCameraStream();
+        activeSource = buildRealisticCardboardDemo();
+        sourceKind = 'demo';
+        tracks = [];
+        isStaticDirty = true;
+        setStatus('Cardboard Demo', 'bg-amber-400');
+      }
+
+      /* ============================================================================
+         EVENT LISTENERS
+         ============================================================================ */
+      $('camBtn').addEventListener('click', startCamera);
+
+      $('flipBtn').addEventListener('click', () => {
+        facingMode = facingMode === 'environment' ? 'user' : 'environment';
+        startCamera();
+      });
+
+      $('freezeBtn').addEventListener('click', toggleFreeze);
+
+      $('demoBtn').addEventListener('click', () => {
+        loadDemoScene();
+        showToast('Demo loaded: 3D cardboard cube detected while flat 2D cardboard & white squares are rejected.', 'success');
+      });
+
+      $('stopBtn').addEventListener('click', () => {
+        stopCameraStream();
+        activeSource = null;
+        sourceKind = 'none';
+        tracks = [];
+        vctx.fillStyle = '#020617';
+        vctx.fillRect(0, 0, viewCanvas.width, viewCanvas.height);
+        setStatus('Stopped', 'bg-slate-500');
+        $('statCubes').textContent = '0';
+        $('stat2D').textContent = '0';
+        $('statFps').textContent = '0';
+      });
+
+      $('fileInput').addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        stopCameraStream();
+        if (loadedImageUrl) URL.revokeObjectURL(loadedImageUrl);
+        loadedImageUrl = URL.createObjectURL(file);
+
+        const img = new Image();
+        img.onload = () => {
+          activeSource = img;
+          sourceKind = 'image';
+          tracks = [];
+          isStaticDirty = true;
+          setStatus('Loaded Photo', 'bg-sky-400');
+          showToast('Photo loaded. Tap "Tap Cube to Calibrate Material" if background clutter interferes.', 'info');
+        };
+        img.onerror = () => {
+          showToast('Could not decode the selected image file.', 'error');
+        };
+        img.src = loadedImageUrl;
+        e.target.value = ''; // Allow reloading same photo
+      });
+
+      // Tap-to-Calibrate Mode Toggle & Canvas Pointer Handling
+      $('calibrateBtn').addEventListener('click', () => {
+        if (!activeSource) {
+          showToast('Start the camera, load a photo, or open the demo first.', 'warn');
+          return;
+        }
+        setCalibrationTapMode(!calibrationTapMode);
+      });
+
+      viewCanvas.addEventListener('click', (e) => {
+        if (!calibrationTapMode) return;
+        calibrateFromCanvasPoint(e.clientX, e.clientY);
+      });
+
+      // Quick Kraft Cardboard Preset
+      $('cardboardPresetBtn').addEventListener('click', () => {
+        materialFilter = {
+          cr: 0.425,
+          cg: 0.335,
+          sat: 0.28,
+          tol: 0.068,
+          r: 184,
+          g: 142,
+          b: 98,
+          label: 'Cardboard Preset Active',
+        };
+        setCalibrationTapMode(false);
+        updateMaterialUI();
+        tracks = [];
+        isStaticDirty = true;
+        showToast('Cardboard Preset applied (kraft brown chromaticity across lit & shadowed faces).', 'success');
+      });
+
+      function clearMaterial() {
+        materialFilter = null;
+        setCalibrationTapMode(false);
+        updateMaterialUI();
+        tracks = [];
+        isStaticDirty = true;
+      }
+      $('clearMatBtn').addEventListener('click', clearMaterial);
+      $('clearMatBtnTop').addEventListener('click', clearMaterial);
+
+      // Sliders & Controls live updates
+      const sliderBindings = [
+        ['regTol', 'regTolV', (v) => v],
+        ['edgeThr', 'edgeThrV', (v) => v],
+        ['shadeDiff', 'shadeDiffV', (v) => v],
+        ['minSize', 'minSizeV', (v) => `${Number(v).toFixed(1)}%`],
+        ['minConf', 'minConfV', (v) => `${v}%`],
+      ];
+
+      sliderBindings.forEach(([inputId, labelId, fmt]) => {
+        $(inputId).addEventListener('input', () => {
+          $(labelId).textContent = fmt($(inputId).value);
+          isStaticDirty = true;
+        });
+      });
+
+      ['viewMode', 'procWidth', 'strict3D', 'sameColor', 'show2D'].forEach((id) => {
+        $(id).addEventListener('change', () => {
+          tracks = [];
+          isStaticDirty = true;
+        });
+      });
+
+      $('resetTuningBtn').addEventListener('click', () => {
+        $('regTol').value = 20;
+        $('edgeThr').value = 26;
+        $('shadeDiff').value = 10;
+        $('minSize').value = 1.2;
+        $('minConf').value = 55;
+        $('procWidth').value = 200;
+        $('strict3D').checked = true;
+        $('sameColor').checked = true;
+        $('show2D').checked = true;
+        sliderBindings.forEach(([inputId, labelId, fmt]) => {
+          $(labelId).textContent = fmt($(inputId).value);
+        });
+        tracks = [];
+        isStaticDirty = true;
+        showToast('Detection sliders reset to defaults.', 'info');
+      });
+
+      /* ============================================================================
+         INITIALIZE APP WITH REALISTIC CARDBOARD DEMO SCENE
+         ============================================================================ */
+      loadDemoScene();
+      requestAnimationFrame(loop);
+    })();
+  </script>
+</body>
+</html>
