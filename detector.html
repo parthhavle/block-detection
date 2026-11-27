@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cube detector</title>
+<style>
+:root{--bg:#eef0f2;--card:#fff;--ink:#14181c;--mute:#5d6670;--line:#d3d9df;--accent:#0a7d5a;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#101315;--card:#181c20;--ink:#e6eaee;--mute:#98a2ad;--line:#2a3138;--accent:#19e3a0;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:760px;margin:0 auto;padding:20px 16px 40px}
+h1{font-size:22px;margin:0 0 4px}
+p.sub{margin:0 0 16px;color:var(--mute)}
+.stage{background:#000;border-radius:10px;overflow:hidden;border:1px solid var(--line)}
+canvas#view{display:block;width:100%;height:auto;min-height:200px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+button,label.btn{font:inherit;padding:10px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+@media (prefers-color-scheme:dark){button.primary{color:#04140d}}
+button:focus-visible,label.btn:focus-within,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#stats{font-variant-numeric:tabular-nums;color:var(--mute);margin:0 0 12px}
+#stats b{color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+.grid label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--mute)}
+.grid label span b{color:var(--ink);font-variant-numeric:tabular-nums}
+input[type=range],select{width:100%}
+.note{font-size:13px;color:var(--mute);margin-top:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>Cube detector</h1>
+<p class="sub">Finds real 3D cubes (cardboard boxes included) and ignores flat squares. Model-free, runs entirely in this page.</p>
+
+<div class="stage"><canvas id="view" width="720" height="540"></canvas></div>
+
+<div class="bar">
+  <button class="primary" id="cam">Start camera</button>
+  <button id="demo">Demo cube</button>
+  <label class="btn">Load / take photo<input id="file" type="file" accept="image/*" hidden></label>
+  <button id="stop" hidden>Stop</button>
+</div>
+<p id="stats">Choose a source to begin.</p>
+
+<div class="grid">
+  <label><span>Edge threshold <b id="thrV">24</b></span><input id="thr" type="range" min="6" max="120" value="24"></label>
+  <label><span>Minimum size, % of frame <b id="minaV">1.5</b></span><input id="mina" type="range" min="0.2" max="10" step="0.1" value="1.5"></label>
+  <label><span>Minimum confidence <b id="confV">55</b>%</span><input id="conf" type="range" min="20" max="95" value="55"></label>
+  <label><span>Processing width</span>
+    <select id="res"><option>120</option><option selected>160</option><option>240</option></select></label>
+  <label><span>View</span>
+    <select id="mode"><option value="cam">Camera</option><option value="edge">Edge map (debugging)</option></select></label>
+</div>
+
+<p class="note">How it works: the cube is found as one solid, convex, hexagon-like (or 2-face, four-sided) silhouette, then confirmed by the three inner edges that meet at its nearest corner. A flat square has no such inner edges, so it is rejected. Tips: use a plain, evenly lit background; keep the whole cube in frame; if the cube is missed lower the edge threshold, if the background lights up raise it. Browsers only allow the camera on HTTPS or localhost, so on a phone host this file on an HTTPS site; "Load / take photo" works even when opened straight from storage.</p>
+</main>
+
+<script>
+const $=id=>document.getElementById(id);
+const view=$('view'), vctx=view.getContext('2d');
+const work=document.createElement('canvas'), wctx=work.getContext('2d',{willReadFrequently:true});
+const edgeC=document.createElement('canvas'), ectx=edgeC.getContext('2d');
+let src=null, stream=null, tracks=[], fps=0, last=performance.now();
+
+/* ---------- geometry helpers ---------- */
+const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+const clamp01=v=>Math.max(0,Math.min(1,v));
+const lerp=(a,b,t)=>[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];
+function hull(P){
+  P=P.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+  const lo=[],up=[];
+  for(const p of P){while(lo.length>=2&&cross(lo[lo.length-2],lo[lo.length-1],p)<=0)lo.pop();lo.push(p);}
+  for(let k=P.length-1;k>=0;k--){const p=P[k];while(up.length>=2&&cross(up[up.length-2],up[up.length-1],p)<=0)up.pop();up.push(p);}
+  lo.pop();up.pop();return lo.concat(up);
+}
+function area(h){let a=0;for(let i=0;i<h.length;i++){const p=h[i],q=h[(i+1)%h.length];a+=p[0]*q[1]-q[0]*p[1];}return Math.abs(a)/2;}
+// reduce a convex polygon to k corners by dropping the least significant vertex each time
+function toPoly(h,k){
+  h=h.slice();
+  while(h.length>k){
+    let j=0,m=1e9;
+    for(let i=0;i<h.length;i++){const t=Math.abs(cross(h[(i+h.length-1)%h.length],h[i],h[(i+1)%h.length]));if(t<m){m=t;j=i;}}
+    h.splice(j,1);
+  }
+  return h;
+}
+// long side / short side of the smallest rotated rectangle around the hull
+function minRatio(h){
+  let best=1e9,r=1;
+  for(let a=0;a<90;a+=5){
+    const t=a*Math.PI/180,c=Math.cos(t),s=Math.sin(t);
+    let u0=1e9,u1=-1e9,v0=1e9,v1=-1e9;
+    for(const p of h){const u=p[0]*c+p[1]*s,v=-p[0]*s+p[1]*c;if(u<u0)u0=u;if(u>u1)u1=u;if(v<v0)v0=v;if(v>v1)v1=v;}
+    const w=u1-u0,hh=v1-v0;
+    if(w*hh<best){best=w*hh;r=Math.max(w,hh)/Math.max(1,Math.min(w,hh));}
+  }
+  return r;
+}
+// square-window dilate (er=false) or erode (er=true), radius r, outside the frame counts as 0
+function morph(a,W,H,r,er){
+  const t=new Uint8Array(W*H),o=new Uint8Array(W*H);
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    let v=er?1:0;
+    for(let k=-r;k<=r;k++){const xx=x+k,s=(xx<0||xx>=W)?0:a[y*W+xx];if(er?!s:s){v=er?0:1;break;}}
+    t[y*W+x]=v;
+  }
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+    let v=er?1:0;
+    for(let k=-r;k<=r;k++){const yy=y+k,s=(yy<0||yy>=H)?0:t[yy*W+x];if(er?!s:s){v=er?0:1;break;}}
+    o[y*W+x]=v;
+  }
+  return o;
+}
+// share of sample points along a->b that sit on an edge pixel
+function cov(a,b,wd,W,H){
+  let n=0;const K=12;
+  for(let i=0;i<K;i++){
+    const t=.15+.7*i/(K-1),x=Math.round(a[0]+(b[0]-a[0])*t),y=Math.round(a[1]+(b[1]-a[1])*t);
+    if(x>=0&&y>=0&&x<W&&y<H&&wd[y*W+x])n++;
+  }
+  return n/K;
+}
+// hexagon silhouette: three inner edges must run from the nearest corner to alternate outer corners
+function hexEv(P,wd,W,H){
+  let best=null;const s=W/160,sh=[-3,-1.5,0,1.5,3].map(v=>v*s);
+  for(const o of [0,1]){
+    const V=[P[o],P[o+2],P[o+4]];
+    const cx=(V[0][0]+V[1][0]+V[2][0])/3,cy=(V[0][1]+V[1][1]+V[2][1])/3;
+    for(const dx of sh)for(const dy of sh){
+      const c=[cx+dx,cy+dy],cv=V.map(v=>cov(c,v,wd,W,H));
+      const ev=(cv[0]+cv[1]+cv[2])/3,mn=Math.min(...cv),sc=ev+mn;
+      if(!best||sc>best.sc)best={sc,ev,mn,c,o};
+    }
+  }
+  const {c,o}=best;
+  return {ev:best.ev,mn:best.mn,faces:[0,1,2].map(k=>[c,P[(o+2*k)%6],P[(o+2*k+1)%6],P[(o+2*k+2)%6]])};
+}
+// four-sided silhouette (two faces seen): one inner edge must split it into two faces
+function quadEv(Q,wd,W,H){
+  let best=null;const ts=[.3,.4,.5,.6,.7];
+  for(const k of [0,1]){
+    const A=Q[k],B=Q[k+1],C=Q[k+2],D=Q[(k+3)%4];
+    for(const t1 of ts)for(const t2 of ts){
+      const pa=lerp(A,B,t1),pb=lerp(C,D,t2),ev=cov(pa,pb,wd,W,H);
+      if(!best||ev>best.ev)best={ev,faces:[[A,pa,pb,D],[pa,B,C,pb]]};
+    }
+  }
+  return best;
+}
+
+/* ---------- detection ---------- */
+function detect(data,W,H,P){
+  const N=W*H, edge=new Uint8Array(N), weak=new Uint8Array(N);
+  // 1. edges: largest colour-channel gradient (strong set for outlines, weak set for inner cardboard edges)
+  for(let y=1;y<H-1;y++)for(let x=1;x<W-1;x++){
+    const i=y*W+x;let m=0;
+    for(let c=0;c<3;c++){
+      const g=Math.abs(data[(i+1)*4+c]-data[(i-1)*4+c])+Math.abs(data[(i+W)*4+c]-data[(i-W)*4+c]);
+      if(g>m)m=g;
+    }
+    if(m>P.thr)edge[i]=1;
+    if(m>P.thr*.45)weak[i]=1;
+  }
+  const d=morph(edge,W,H,1,false), wd=morph(weak,W,H,1,false);
+  for(let x=0;x<W;x++)d[x]=d[(H-1)*W+x]=1;
+  for(let y=0;y<H;y++)d[y*W]=d[y*W+W-1]=1;
+  // 2. label the flat regions; those touching the frame (or huge) are background
+  const lab=new Int32Array(N), stack=new Int32Array(N), off=[-1,1,-W,W], bg=[true];
+  let nl=0;
+  for(let s=0;s<N;s++){
+    if(d[s]||lab[s])continue;
+    nl++;let sp=0,a=0,x0=W,x1=0,y0=H,y1=0;stack[sp++]=s;lab[s]=nl;
+    while(sp){
+      const i=stack[--sp],x=i%W,y=(i/W)|0;a++;
+      if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+      for(const o of off){const j=i+o;if(!d[j]&&!lab[j]){lab[j]=nl;stack[sp++]=j;}}
+    }
+    bg[nl]=a>.6*N||x0<=1||y0<=1||x1>=W-2||y1>=H-2;
+  }
+  // 3. object mask = everything that is not background (cube faces AND the edges between them),
+  //    then an opening removes thin lines that connect the cube to clutter
+  const mk0=new Uint8Array(N);
+  for(let i=0;i<N;i++)mk0[i]=(lab[i]&&bg[lab[i]])?0:1;
+  for(let x=0;x<W;x++)mk0[x]=mk0[(H-1)*W+x]=0;
+  for(let y=0;y<H;y++)mk0[y*W]=mk0[y*W+W-1]=0;
+  const r=Math.max(1,Math.round(W/80));
+  const mk=morph(morph(mk0,W,H,r,true),W,H,r,false);
+  // 4. each solid blob is a candidate; the silhouette of a cube is convex with 6 (or 4) corners
+  const lb=new Int32Array(N), minA=P.minA*N, cubes=[];
+  let n2=0;
+  for(let s=0;s<N;s++){
+    if(!mk[s]||lb[s])continue;
+    n2++;let sp=0,a=0,x0=W,x1=0,y0=H,y1=0;const pts=[];stack[sp++]=s;lb[s]=n2;
+    while(sp){
+      const i=stack[--sp],x=i%W,y=(i/W)|0;a++;
+      if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+      let b=false;
+      for(const o of off){const j=i+o;if(!mk[j])b=true;else if(!lb[j]){lb[j]=n2;stack[sp++]=j;}}
+      if(b)pts.push([x,y]);
+    }
+    if(a<minA||a>.6*N||x0<=2||y0<=2||x1>=W-3||y1>=H-3)continue;
+    const h=hull(pts);if(h.length<4)continue;
+    const ha=area(h);if(ha<1)continue;
+    const sol=Math.min(1,a/ha);
+    if(sol<.8||minRatio(h)>2.2)continue;
+    // 5. 3D evidence: inner edges
+    const P6=toPoly(h,6), pq6=area(P6)/ha, Q=toPoly(h,4), pq4=area(Q)/ha;
+    let res=null;
+    if(P6.length===6&&pq6>=.92){const e=hexEv(P6,wd,W,H);if(e.mn>=.45&&e.ev>=.6)res={ev:e.ev,pq:pq6,faces:e.faces};}
+    if(!res&&Q.length===4&&pq4>=.9){const e=quadEv(Q,wd,W,H);if(e&&e.ev>=.75)res={ev:e.ev,pq:pq4,faces:e.faces};}
+    if(!res)continue;
+    const conf=.25*clamp01((res.pq-.88)/.12)+.15*clamp01((sol-.75)/.25)+.6*res.ev;
+    if(conf<P.conf)continue;
+    const xs=h.map(p=>p[0]),ys=h.map(p=>p[1]);
+    cubes.push({conf,n:res.faces.length,hull:h.map(p=>[p[0]/W,p[1]/H]),faces:res.faces.map(f=>f.map(p=>[p[0]/W,p[1]/H])),
+      cx:(Math.min(...xs)+Math.max(...xs))/2/W, cy:(Math.min(...ys)+Math.max(...ys))/2/H});
+  }
+  return {cubes,d,mk};
+}
+
+/* ---------- tiny tracker: hides one-frame flickers, bridges short dropouts ---------- */
+function track(cubes){
+  for(const t of tracks)t.seen=false;
+  for(const c of cubes){
+    let best=null,bd=1e9;
+    for(const t of tracks){if(t.seen)continue;const dd=Math.hypot(t.c.cx-c.cx,t.c.cy-c.cy);if(dd<bd){bd=dd;best=t;}}
+    if(best&&bd<.15){best.c=c;best.hits++;best.miss=0;best.seen=true;}
+    else tracks.push({c,hits:1,miss:0,seen:true});
+  }
+  for(const t of tracks)if(!t.seen)t.miss++;
+  tracks=tracks.filter(t=>t.miss<=4);
+  return tracks.filter(t=>t.hits>=2);
+}
+
+/* ---------- drawing ---------- */
+function poly(P,VW,VH){vctx.beginPath();P.forEach((p,i)=>vctx[i?'lineTo':'moveTo'](p[0]*VW,p[1]*VH));vctx.closePath();}
+function drawCube(t,VW,VH){
+  const c=t.c;
+  vctx.save();vctx.globalAlpha=t.miss?.45:1;vctx.lineJoin='round';
+  poly(c.hull,VW,VH);vctx.fillStyle='rgba(25,227,160,.2)';vctx.fill();
+  vctx.lineWidth=5;vctx.strokeStyle='#000';vctx.stroke();
+  vctx.lineWidth=2.5;vctx.strokeStyle='#19e3a0';vctx.stroke();
+  vctx.lineWidth=1.5;vctx.strokeStyle='rgba(255,255,255,.85)';
+  for(const f of c.faces){poly(f,VW,VH);vctx.stroke();}
+  const label=`Cube ${Math.round(c.conf*100)}%`;
+  vctx.font='600 15px system-ui,sans-serif';
+  const tw=vctx.measureText(label).width+14, top=Math.min(...c.hull.map(p=>p[1]))*VH, lx=Math.min(...c.hull.map(p=>p[0]))*VW;
+  const ly=top>26?top-26:Math.max(...c.hull.map(p=>p[1]))*VH+4;
+  vctx.fillStyle='#19e3a0';vctx.fillRect(lx,ly,tw,22);
+  vctx.fillStyle='#04140d';vctx.fillText(label,lx+7,ly+16);
+  vctx.restore();
+}
+
+/* ---------- main loop ---------- */
+const dims=e=>e.videoWidth?[e.videoWidth,e.videoHeight]:e.naturalWidth?[e.naturalWidth,e.naturalHeight]:[e.width,e.height];
+function loop(){
+  requestAnimationFrame(loop);
+  if(!src)return;
+  const [sw,sh]=dims(src);if(!sw)return;
+  const W=+$('res').value,H=Math.round(W*sh/sw),VW=720,VH=Math.round(VW*sh/sw);
+  if(work.width!==W||work.height!==H){work.width=W;work.height=H;edgeC.width=W;edgeC.height=H;}
+  if(view.width!==VW||view.height!==VH){view.width=VW;view.height=VH;}
+  wctx.drawImage(src,0,0,W,H);
+  const t0=performance.now();
+  const r=detect(wctx.getImageData(0,0,W,H).data,W,H,{thr:+$('thr').value,minA:+$('mina').value/100,conf:+$('conf').value/100});
+  const shown=track(r.cubes), ms=performance.now()-t0;
+  if($('mode').value==='edge'){
+    const im=ectx.createImageData(W,H);
+    for(let i=0;i<W*H;i++){const v=r.d[i]?255:r.mk[i]?110:20;im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=v;im.data[i*4+3]=255;}
+    ectx.putImageData(im,0,0);vctx.imageSmoothingEnabled=false;vctx.drawImage(edgeC,0,0,VW,VH);vctx.imageSmoothingEnabled=true;
+  }else vctx.drawImage(src,0,0,VW,VH);
+  shown.forEach(t=>drawCube(t,VW,VH));
+  const now=performance.now();fps=fps*.9+(1000/(now-last))*.1;last=now;
+  $('stats').innerHTML=`Cubes found: <b>${shown.filter(t=>!t.miss).length}</b> &nbsp; Detection: <b>${ms.toFixed(1)} ms</b> &nbsp; <b>${fps.toFixed(0)}</b> fps &nbsp; ${W}×${H}`;
+}
+
+/* ---------- sources ---------- */
+function stopCam(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}$('stop').hidden=true;}
+$('cam').onclick=async()=>{
+  stopCam();
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:640},height:{ideal:480},facingMode:'environment'}});
+    const v=document.createElement('video');v.muted=true;v.playsInline=true;v.srcObject=stream;await v.play();
+    src=v;tracks=[];$('stop').hidden=false;
+  }catch(e){$('stats').textContent='Camera unavailable ('+e.name+'). Camera needs HTTPS or localhost; allow access, or use Demo cube / Load photo.';}
+};
+$('stop').onclick=()=>{stopCam();src=null;$('stats').textContent='Camera stopped.';};
+$('file').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;stopCam();
+  const im=new Image();im.onload=()=>{src=im;tracks=[];};im.src=URL.createObjectURL(f);
+};
+$('demo').onclick=()=>{
+  stopCam();
+  const c=document.createElement('canvas');c.width=640;c.height=480;const g=c.getContext('2d');
+  const bg=g.createLinearGradient(0,0,0,480);bg.addColorStop(0,'#59606a');bg.addColorStop(1,'#464c55');
+  g.fillStyle=bg;g.fillRect(0,0,640,480);
+  const face=(pts,col)=>{g.beginPath();pts.forEach((p,i)=>g[i?'lineTo':'moveTo'](p[0],p[1]));g.closePath();g.fillStyle=col;g.fill();};
+  // cardboard-like cube: similar brown faces, soft shading differences
+  face([[320,120],[424,180],[320,240],[216,180]],'#c9a574');
+  face([[216,180],[320,240],[320,360],[216,300]],'#b08d5e');
+  face([[320,240],[424,180],[424,300],[320,360]],'#967549');
+  src=c;tracks=[];
+};
+['thr','mina','conf'].forEach(id=>$(id).oninput=()=>$(id+'V').textContent=$(id).value);
+loop();
+</script>
+</body>
+</html>
